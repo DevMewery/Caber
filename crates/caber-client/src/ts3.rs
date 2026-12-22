@@ -382,8 +382,18 @@ impl TeamSpeakBackend {
         let mut con = opts.connect().map_err(|e| anyhow!("TeamSpeak: {e}"))?;
 
         let mut initial_queue = VecDeque::new();
+        let mut subscribed = false;
+        let deadline = Instant::now() + Duration::from_secs(25);
         loop {
-            let item = timeout(Duration::from_secs(15), con.events().next())
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(15));
+            ensure!(
+                !remaining.is_zero(),
+                "TeamSpeak connection to {} timed out waiting for client list",
+                raw_addr
+            );
+            let item = timeout(remaining, con.events().next())
                 .await
                 .map_err(|_| {
                     anyhow!(
@@ -393,7 +403,24 @@ impl TeamSpeakBackend {
                 })?
                 .context("TeamSpeak connection closed during handshake")?;
             match item {
-                Ok(StreamItem::BookEvents(_)) => break,
+                Ok(StreamItem::BookEvents(_)) => {
+                    let ready = con.get_state().ok().map(|ts_state| {
+                        let need_sub = !subscribed;
+                        let has_me = ts_state.clients.contains_key(&ts_state.own_client);
+                        (need_sub, has_me)
+                    });
+                    if let Some((need_sub, has_me)) = ready {
+                        if need_sub {
+                            subscribed = true;
+                            if let Ok(ts_state) = con.get_state() {
+                                let _ = ts_state.server.set_subscribed(true).send(&mut con);
+                            }
+                        }
+                        if has_me {
+                            break;
+                        }
+                    }
+                }
                 Ok(StreamItem::IdentityLevelIncreasing(lvl)) => {
                     initial_queue.push_back(Event::Packet(S::Log(format!(
                         "Increasing TeamSpeak identity security level to {lvl}…"
@@ -420,8 +447,10 @@ impl TeamSpeakBackend {
             }
         }
 
-        if let Ok(ts_state) = con.get_state() {
-            let _ = ts_state.server.set_subscribed(true).send(&mut con);
+        if !subscribed {
+            if let Ok(ts_state) = con.get_state() {
+                let _ = ts_state.server.set_subscribed(true).send(&mut con);
+            }
         }
 
         let mut state = State::default();
