@@ -28,11 +28,13 @@ and backups, while all data stays on your machine.
 | **Multiple Servers** | Listen to up to 16 connections simultaneously. Your microphone transmits only to the active tab. |
 | **Communication** | Channel tree, public and private chat, file sharing, and bookmarks. |
 | **Administration** | Four server presets, groups, permissions, bans, and profile migration via `.caberbak`. |
-| **Connection** | QUIC and TLS 1.3, certificate fingerprint verification, and Ed25519 key-based client identity. |
+| **Connection** | Caber QUIC + TLS 1.3 (with certificate fingerprint pinning and Ed25519 identity), plus **TeamSpeak 3** server support via `tsclientlib`. |
 
 All three applications are written in Rust. The client and manager use a native
 egui interface. The server can run headless without a desktop environment.
-Caber uses its own protocol and is not compatible with TeamSpeak.
+`caber-client` connects to both native Caber servers (QUIC / TLS 1.3) and
+existing **TeamSpeak 3** servers (UDP via `tsclientlib`), even side by side in
+separate tabs.
 
 ## What to Run
 

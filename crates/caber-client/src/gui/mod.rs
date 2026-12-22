@@ -129,8 +129,9 @@ impl Default for Login {
         Self {
             server: Bookmark {
                 address: String::new(),
-                nick: "Sorcerer".into(),
+                nick: "User".into(),
                 fingerprint: String::new(),
+                protocol: caber_client::profile::Protocol::Caber,
             },
             password: String::new(),
             bookmark: String::new(),
@@ -230,8 +231,14 @@ impl App {
                     .clone();
                 login.bookmark = name.into();
             } else {
+                let is_ts = args.ts3 || caber_client::ts3::has_ts_scheme(&address);
                 login.server.address = address;
-                login.server.fingerprint = pin.clone();
+                login.server.fingerprint = if is_ts { String::new() } else { pin.clone() };
+                login.server.protocol = if is_ts {
+                    caber_client::profile::Protocol::TeamSpeak
+                } else {
+                    caber_client::profile::Protocol::Caber
+                };
                 login.bookmark = args.save.clone().unwrap_or_default();
             }
             if let Some(nick) = &args.nick {
@@ -369,13 +376,32 @@ impl App {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.;
                 ui.style_mut().spacing.text_edit_width = ui.available_width();
+                ui.horizontal(|ui| {
+                    ui.label("Protocol");
+                    ui.selectable_value(
+                        &mut l.server.protocol,
+                        caber_client::profile::Protocol::Caber,
+                        "Caber (QUIC)",
+                    );
+                    ui.selectable_value(
+                        &mut l.server.protocol,
+                        caber_client::profile::Protocol::TeamSpeak,
+                        "TeamSpeak 3",
+                    );
+                });
                 ui.label("Server address");
+                let hint = match l.server.protocol {
+                    caber_client::profile::Protocol::Caber => "voice.example.org:9987",
+                    caber_client::profile::Protocol::TeamSpeak => "ts.example.org:9987",
+                };
                 let address = ui.add(
-                    egui::TextEdit::singleline(&mut l.server.address)
-                        .hint_text("voice.example.org:9987"),
+                    egui::TextEdit::singleline(&mut l.server.address).hint_text(hint),
                 );
                 if address.changed() {
                     l.server.fingerprint.clear();
+                    if caber_client::ts3::has_ts_scheme(&l.server.address) {
+                        l.server.protocol = caber_client::profile::Protocol::TeamSpeak;
+                    }
                 }
                 ui.label("Nickname");
                 ui.text_edit_singleline(&mut l.server.nick);
@@ -391,24 +417,31 @@ impl App {
                         .hint_text("Leave empty to not save"),
                 );
                 ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label("Certificate fingerprint · BLAKE3");
-                    if ui.button("Open cert.der").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Certificate", &["der"])
-                            .pick_file()
-                        {
-                            match profile::fingerprint(&path) {
-                                Ok(p) => l.server.fingerprint = p,
-                                Err(e) => self.error = e.to_string(),
+                if l.server.protocol == caber_client::profile::Protocol::Caber {
+                    ui.horizontal(|ui| {
+                        ui.label("Certificate fingerprint · BLAKE3");
+                        if ui.button("Open cert.der").clicked() {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Certificate", &["der"])
+                                .pick_file()
+                            {
+                                match profile::fingerprint(&path) {
+                                    Ok(p) => l.server.fingerprint = p,
+                                    Err(e) => self.error = e.to_string(),
+                                }
                             }
                         }
-                    }
-                });
-                ui.add(
-                    egui::TextEdit::singleline(&mut l.server.fingerprint)
-                        .hint_text("Prompt for fingerprint on connect"),
-                );
+                    });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut l.server.fingerprint)
+                            .hint_text("Prompt for fingerprint on connect"),
+                    );
+                } else {
+                    ui.colored_label(
+                        DIM,
+                        "Connects to TeamSpeak 3 servers via UDP (tsclientlib). A persistent TS3 identity is created automatically.",
+                    );
+                }
                 ui.add_space(8.);
                 ui.add_enabled_ui(
                     !l.server.address.trim().is_empty() && !l.server.nick.trim().is_empty(),
@@ -800,11 +833,11 @@ impl App {
                     ui.separator();
                     ui.label(format!(
                         "{} ms   ·   Loss {}/{}   ·   In {} KB   Out {} KB",
-                        stats.path.rtt.as_millis(),
-                        stats.path.lost_packets,
-                        stats.path.sent_packets,
-                        stats.udp_rx.bytes / 1024,
-                        stats.udp_tx.bytes / 1024
+                        stats.rtt.as_millis(),
+                        stats.lost_packets,
+                        stats.sent_packets,
+                        stats.rx_bytes / 1024,
+                        stats.tx_bytes / 1024
                     ));
                     ctx.request_repaint_after(Duration::from_secs(2));
                 } else {

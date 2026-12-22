@@ -44,6 +44,9 @@ struct Args {
     /// Terminal mode
     #[arg(long, conflicts_with = "gui")]
     cli: bool,
+    /// Connect using the TeamSpeak 3 protocol (tsclientlib)
+    #[arg(long)]
+    ts3: bool,
     /// Open the GUI client with the specified servers
     #[arg(long)]
     gui: bool,
@@ -320,11 +323,11 @@ fn command(
             let stats = h.current()?.stats();
             println!(
                 "RTT {:?}  RX {} TX {}  loss {}/{}  {:?}",
-                stats.path.rtt,
-                stats.udp_rx.bytes,
-                stats.udp_tx.bytes,
-                stats.path.lost_packets,
-                stats.path.sent_packets,
+                stats.rtt,
+                stats.rx_bytes,
+                stats.tx_bytes,
+                stats.lost_packets,
+                stats.sent_packets,
                 h.status
             );
             if let Some(m) = &h.media {
@@ -474,10 +477,16 @@ async fn run(mut args: Args) -> Result<()> {
         let mut server = if let Some(name) = address.strip_prefix('@') {
             prefs.servers.get(name).context("Unknown bookmark")?.clone()
         } else {
+            let is_ts = args.ts3 || caber_client::ts3::has_ts_scheme(&address);
             Bookmark {
                 address,
-                nick: "Sorcerer".into(),
-                fingerprint: pin.clone(),
+                nick: "User".into(),
+                fingerprint: if is_ts { String::new() } else { pin.clone() },
+                protocol: if is_ts {
+                    caber_client::profile::Protocol::TeamSpeak
+                } else {
+                    caber_client::profile::Protocol::Caber
+                },
             }
         };
         if let Some(nick) = &args.nick {

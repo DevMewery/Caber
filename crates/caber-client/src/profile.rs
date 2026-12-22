@@ -3,11 +3,22 @@ use caber_proto::{identity::Identity, paths::Paths};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Caber,
+    TeamSpeak,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Bookmark {
     pub address: String,
     pub nick: String,
+    #[serde(default)]
     pub fingerprint: String,
+    #[serde(default)]
+    pub protocol: Protocol,
 }
 
 #[derive(Serialize, Deserialize, Default)]

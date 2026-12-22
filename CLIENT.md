@@ -8,10 +8,13 @@ launch `caber-client --no-audio`.
 
 ## Graphical Client
 
-1. Press **Ctrl+K** and enter the server address and your nickname. Enter a
-   password if required. Provide a bookmark name to save the address, nickname,
-   and fingerprint after a successful login. Passwords are kept in connection
-   memory only.
+1. Press **Ctrl+K**, choose the protocol (**Caber (QUIC)** or **TeamSpeak 3**),
+   and enter the server address and your nickname. Enter a password if required.
+   Provide a bookmark name to save the address, protocol, nickname, and
+   fingerprint after a successful login. Passwords are kept in connection memory
+   only. Typing `ts3://host:port` or `ts3server://host:port` (or passing `--ts3`
+   on the CLI) selects TeamSpeak 3 automatically, using a persistent TS3
+   identity stored in `ts3.identity`.
 2. Open the public `cert.der` file or enter its BLAKE3 fingerprint. If left blank,
    compare the displayed fingerprint against the one provided by the administrator
    over an independent channel. Confirming starts a new connection. If a server's

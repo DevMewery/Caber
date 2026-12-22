@@ -626,11 +626,15 @@ impl Tab {
                         MINT,
                         format!("{}   {}    /    {}", icon::HEADPHONES, me.nick, room.name),
                     );
+                    let proto = match s.protocol {
+                        caber_client::profile::Protocol::Caber => "QUIC / TLS 1.3",
+                        caber_client::profile::Protocol::TeamSpeak => "TeamSpeak 3",
+                    };
                     ui.colored_label(
                         DIM,
                         format!(
-                            "Opus {:?}   ·   {} kbps   ·   QUIC / TLS 1.3",
-                            room.profile, room.bitrate_kbps
+                            "Opus {:?}   ·   {} kbps   ·   {}",
+                            room.profile, room.bitrate_kbps, proto
                         ),
                     );
                 }

@@ -47,6 +47,7 @@ async fn setup(
         address: server.addr().to_string(),
         nick: "Alpha".into(),
         fingerprint: profile::fingerprint(&dir.join("cert.der"))?,
+        protocol: profile::Protocol::Caber,
     };
     let ipc = AdminKey::new(fs::read(dir.join("admin.key"))?.as_slice().try_into()?);
     Ok((server, b, ipc, key))

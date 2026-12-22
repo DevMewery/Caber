@@ -38,7 +38,7 @@ pub(super) struct Live {
     pub active: Option<u64>,
     pub status: Status,
     pub metrics: Option<(f32, u64, u64)>,
-    pub stats: BTreeMap<u64, quinn::ConnectionStats>,
+    pub stats: BTreeMap<u64, caber_client::session::NetStats>,
     pub speaking: BTreeSet<(u64, u32)>,
     pub ptt: bool,
     pub whisper: bool,

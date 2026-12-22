@@ -5,3 +5,4 @@ pub mod hub;
 pub mod media;
 pub mod profile;
 pub mod session;
+pub mod ts3;

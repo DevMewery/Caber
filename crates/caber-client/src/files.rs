@@ -11,11 +11,15 @@ use tokio::{
 const IDLE: Duration = Duration::from_secs(30);
 const CHUNK: usize = 65536;
 #[derive(Clone)]
-pub struct Transfers(pub(crate) quinn::Connection);
+pub struct Transfers(pub(crate) Option<quinn::Connection>);
 
 impl Transfers {
     async fn open(&self, request: T) -> Result<(quinn::SendStream, quinn::RecvStream, FileInfo)> {
-        let (mut send, mut recv) = timeout(IDLE, self.0.open_bi()).await??;
+        let conn = self
+            .0
+            .as_ref()
+            .context("File transfers are only supported on Caber servers")?;
+        let (mut send, mut recv) = timeout(IDLE, conn.open_bi()).await??;
         send.set_priority(-10)?;
         timeout(IDLE, wire::write(&mut send, &request)).await??;
         match timeout(IDLE, wire::read(&mut recv)).await?? {

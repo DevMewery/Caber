@@ -1,4 +1,8 @@
-use crate::{profile::Bookmark, wire};
+use crate::{
+    profile::{Bookmark, Protocol},
+    ts3::{self, TeamSpeakBackend},
+    wire,
+};
 use anyhow::{Context, Result, bail, ensure};
 use caber_proto::{
     DEFAULT_PORT,
@@ -196,8 +200,18 @@ async fn dial(server: &Bookmark) -> Result<(Endpoint, Connection)> {
     Err(last)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NetStats {
+    pub rtt: Duration,
+    pub lost_packets: u64,
+    pub sent_packets: u64,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+}
+
 #[derive(Default, Clone)]
 pub struct State {
+    pub protocol: Protocol,
     pub session: u32,
     pub name: String,
     pub message: String,
@@ -217,6 +231,9 @@ impl State {
     }
     pub fn room(&self) -> Option<&Channel> {
         self.channels.get(&self.me()?.channel)
+    }
+    pub(crate) fn record_message(&mut self, p: &S) -> Result<()> {
+        self.update(p)
     }
     fn update(&mut self, p: &S) -> Result<()> {
         match p {
@@ -285,10 +302,8 @@ enum Pending {
     Bans,
     Other,
 }
-pub struct Session {
-    pub id: u64,
-    pub state: State,
-    pub(crate) conn: Connection,
+struct CaberBackend {
+    conn: Connection,
     _endpoint: Endpoint,
     tasks: JoinSet<()>,
     out: mpsc::Sender<C>,
@@ -297,6 +312,35 @@ pub struct Session {
     whispers: std::collections::BTreeSet<u32>,
     sequence: u32,
 }
+
+impl CaberBackend {
+    fn closed(&self) -> Event {
+        let reason = self.conn.close_reason();
+        let retry = !matches!(&reason,Some(ConnectionError::ApplicationClosed(e)) if e.error_code.into_inner()!=0);
+        Event::Closed {
+            reason: reason.map_or_else(|| "Control stream closed".into(), |e| e.to_string()),
+            retry,
+        }
+    }
+}
+
+impl Drop for CaberBackend {
+    fn drop(&mut self) {
+        self.tasks.abort_all();
+        self.conn.close(0u32.into(), b"disconnect");
+    }
+}
+
+enum Backend {
+    Caber(CaberBackend),
+    TeamSpeak(Box<TeamSpeakBackend>),
+}
+
+pub struct Session {
+    pub id: u64,
+    pub state: State,
+    backend: Backend,
+}
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 impl Session {
     pub async fn connect(
@@ -304,6 +348,19 @@ impl Session {
         identity: &Identity,
         password: Option<String>,
     ) -> Result<Self> {
+        let use_ts = server.protocol == Protocol::TeamSpeak || ts3::has_ts_scheme(&server.address);
+        if use_ts {
+            return timeout(Duration::from_secs(60), async {
+                let (backend, mut state) = TeamSpeakBackend::connect(server, password).await?;
+                state.protocol = Protocol::TeamSpeak;
+                Ok(Self {
+                    id: GENERATION.fetch_add(1, Ordering::Relaxed),
+                    state,
+                    backend: Backend::TeamSpeak(Box::new(backend)),
+                })
+            })
+            .await?;
+        }
         timeout(
             Duration::from_secs(35),
             Self::open(server, identity, password),
@@ -342,6 +399,7 @@ impl Session {
                 message,
                 slots,
             } => State {
+                protocol: Protocol::Caber,
                 session,
                 name,
                 message,
@@ -389,14 +447,16 @@ impl Session {
         Ok(Self {
             id: GENERATION.fetch_add(1, Ordering::Relaxed),
             state,
-            conn,
-            _endpoint: endpoint,
-            tasks,
-            out,
-            rx,
-            pending: VecDeque::new(),
-            whispers: Default::default(),
-            sequence: 0,
+            backend: Backend::Caber(CaberBackend {
+                conn,
+                _endpoint: endpoint,
+                tasks,
+                out,
+                rx,
+                pending: VecDeque::new(),
+                whispers: Default::default(),
+                sequence: 0,
+            }),
         })
     }
     pub fn command(&mut self, packet: C) -> Result<()> {
@@ -404,156 +464,197 @@ impl Session {
             packet.valid() && !matches!(packet, C::Login { .. } | C::Disconnect),
             "Invalid command"
         );
-        ensure!(self.pending.len() < 128, "Command queue is full");
-        let pending = match &packet {
-            C::WhisperList { id, targets } => Pending::Whisper(*id, !targets.is_empty()),
-            C::ListFiles(id) => {
-                ensure!(
-                    !self
-                        .pending
-                        .iter()
-                        .any(|p| matches!(p,Pending::Files(n) if n==id)),
-                    "File list refresh already in progress"
-                );
-                Pending::Files(*id)
+        match &mut self.backend {
+            Backend::TeamSpeak(ts) => ts.command(&mut self.state, packet),
+            Backend::Caber(c) => {
+                ensure!(c.pending.len() < 128, "Command queue is full");
+                let pending = match &packet {
+                    C::WhisperList { id, targets } => Pending::Whisper(*id, !targets.is_empty()),
+                    C::ListFiles(id) => {
+                        ensure!(
+                            !c.pending
+                                .iter()
+                                .any(|p| matches!(p, Pending::Files(n) if n == id)),
+                            "File list refresh already in progress"
+                        );
+                        Pending::Files(*id)
+                    }
+                    C::ListBans => {
+                        ensure!(
+                            !c.pending.iter().any(|p| matches!(p, Pending::Bans)),
+                            "Ban list refresh already in progress"
+                        );
+                        Pending::Bans
+                    }
+                    _ => Pending::Other,
+                };
+                let reset = match &packet {
+                    C::ListFiles(id) => Some(*id),
+                    _ => None,
+                };
+                let bans = matches!(packet, C::ListBans);
+                c.out
+                    .try_send(packet)
+                    .map_err(|_| anyhow::anyhow!("Send queue unavailable"))?;
+                if let Some(room) = reset {
+                    self.state.files.remove(&room);
+                }
+                if bans {
+                    self.state.bans.clear();
+                }
+                c.pending.push_back(pending);
+                Ok(())
             }
-            C::ListBans => {
-                ensure!(
-                    !self.pending.iter().any(|p| matches!(p, Pending::Bans)),
-                    "Ban list refresh already in progress"
-                );
-                Pending::Bans
-            }
-            _ => Pending::Other,
-        };
-        let reset = match &packet {
-            C::ListFiles(id) => Some(*id),
-            _ => None,
-        };
-        let bans = matches!(packet, C::ListBans);
-        self.out
-            .try_send(packet)
-            .map_err(|_| anyhow::anyhow!("Send queue unavailable"))?;
-        if let Some(room) = reset {
-            self.state.files.remove(&room);
         }
-        if bans {
-            self.state.bans.clear();
-        }
-        self.pending.push_back(pending);
-        Ok(())
     }
-    pub fn stats(&self) -> quinn::ConnectionStats {
-        self.conn.stats()
+    pub fn stats(&self) -> NetStats {
+        match &self.backend {
+            Backend::TeamSpeak(ts) => ts.stats(),
+            Backend::Caber(c) => {
+                let s = c.conn.stats();
+                NetStats {
+                    rtt: s.path.rtt,
+                    lost_packets: s.path.lost_packets,
+                    sent_packets: s.path.sent_packets,
+                    rx_bytes: s.udp_rx.bytes,
+                    tx_bytes: s.udp_tx.bytes,
+                }
+            }
+        }
     }
     pub fn mtu(&self) -> usize {
-        self.conn
-            .max_datagram_size()
-            .unwrap_or(0)
-            .saturating_sub(voice::HEADER_LEN)
-            .min(voice::MAX_OPUS_BYTES)
+        match &self.backend {
+            Backend::TeamSpeak(ts) => ts.mtu(),
+            Backend::Caber(c) => c
+                .conn
+                .max_datagram_size()
+                .unwrap_or(0)
+                .saturating_sub(voice::HEADER_LEN)
+                .min(voice::MAX_OPUS_BYTES),
+        }
     }
     pub fn has_whisper(&self, id: u32) -> bool {
-        self.whispers.contains(&id)
-            && !self
-                .pending
-                .iter()
-                .any(|p| matches!(p,Pending::Whisper(n,_) if *n==id))
+        match &self.backend {
+            Backend::TeamSpeak(_) => false,
+            Backend::Caber(c) => {
+                c.whispers.contains(&id)
+                    && !c
+                        .pending
+                        .iter()
+                        .any(|p| matches!(p, Pending::Whisper(n, _) if *n == id))
+            }
+        }
     }
     pub fn transmit(&mut self, route: Route, payload: &[u8]) -> Result<()> {
-        ensure!(
-            (1..=self.mtu()).contains(&payload.len()),
-            "Invalid Opus frame size"
-        );
-        let me = self.state.me().context("Missing local session")?;
-        ensure!(
-            !me.status.muted && !me.status.deafened && !me.status.away,
-            "Transmission is disabled"
-        );
-        match route {
-            Route::Channel(room) => ensure!(room == me.channel, "Different channel"),
-            Route::Whisper(id) => ensure!(self.has_whisper(id), "Whisper list not confirmed"),
-        }
-        let mut bytes = vec![0; voice::HEADER_LEN + payload.len()];
-        VoiceHeader {
-            sender: self.state.session,
-            sequence: self.sequence,
-            route,
-        }
-        .write(&mut bytes)?;
-        bytes[voice::HEADER_LEN..].copy_from_slice(payload);
-        if let Err(e) = self.conn.send_datagram(bytes.into()) {
-            // A route MTU change or a concurrent disconnect may race the
-            // media tick. Let next() report the close and drive reconnection.
-            if matches!(
-                e,
-                quinn::SendDatagramError::TooLarge | quinn::SendDatagramError::ConnectionLost(_)
-            ) {
-                return Ok(());
+        match &mut self.backend {
+            Backend::TeamSpeak(ts) => ts.transmit(&mut self.state, payload),
+            Backend::Caber(c) => {
+                let mtu = c
+                    .conn
+                    .max_datagram_size()
+                    .unwrap_or(0)
+                    .saturating_sub(voice::HEADER_LEN)
+                    .min(voice::MAX_OPUS_BYTES);
+                ensure!(
+                    (1..=mtu).contains(&payload.len()),
+                    "Invalid Opus frame size"
+                );
+                let me = self.state.me().context("Missing local session")?;
+                ensure!(
+                    !me.status.muted && !me.status.deafened && !me.status.away,
+                    "Transmission is disabled"
+                );
+                match route {
+                    Route::Channel(room) => ensure!(room == me.channel, "Different channel"),
+                    Route::Whisper(id) => {
+                        let has = c.whispers.contains(&id)
+                            && !c
+                                .pending
+                                .iter()
+                                .any(|p| matches!(p, Pending::Whisper(n, _) if *n == id));
+                        ensure!(has, "Whisper list not confirmed");
+                    }
+                }
+                let mut bytes = vec![0; voice::HEADER_LEN + payload.len()];
+                VoiceHeader {
+                    sender: self.state.session,
+                    sequence: c.sequence,
+                    route,
+                }
+                .write(&mut bytes)?;
+                bytes[voice::HEADER_LEN..].copy_from_slice(payload);
+                if let Err(e) = c.conn.send_datagram(bytes.into()) {
+                    // A route MTU change or a concurrent disconnect may race the
+                    // media tick. Let next() report the close and drive reconnection.
+                    if matches!(
+                        e,
+                        quinn::SendDatagramError::TooLarge
+                            | quinn::SendDatagramError::ConnectionLost(_)
+                    ) {
+                        return Ok(());
+                    }
+                    return Err(e.into());
+                }
+                c.sequence = c.sequence.wrapping_add(1);
+                self.state
+                    .speakers
+                    .insert(self.state.session, Instant::now());
+                Ok(())
             }
-            return Err(e.into());
-        }
-        self.sequence = self.sequence.wrapping_add(1);
-        self.state
-            .speakers
-            .insert(self.state.session, Instant::now());
-        Ok(())
-    }
-    fn closed(&self) -> Event {
-        let reason = self.conn.close_reason();
-        let retry = !matches!(&reason,Some(ConnectionError::ApplicationClosed(e)) if e.error_code.into_inner()!=0);
-        Event::Closed {
-            reason: reason.map_or_else(|| "Control stream closed".into(), |e| e.to_string()),
-            retry,
         }
     }
     /// Cancellation-safe: only a dedicated reader consumes partial stream frames.
     pub async fn next(&mut self) -> Result<Event> {
-        loop {
-            tokio::select! {
-                message=self.rx.recv()=>{
-                    let Some(p)=message else{return Ok(self.closed())};
-                    match &p{
-                        S::Disconnected(reason)=>return Ok(Event::Closed{reason:reason.clone(),retry:false}),
-                        S::Accepted|S::Rejected(_)|S::Pong(_)=>{
-                            let pending=self.pending.pop_front().context("Response without matching command")?;
-                            if let Pending::Whisper(id,enabled)=pending{
-                                if enabled&&matches!(p,S::Accepted){self.whispers.insert(id);}else{self.whispers.remove(&id);}
+        match &mut self.backend {
+            Backend::TeamSpeak(ts) => ts.next(&mut self.state).await,
+            Backend::Caber(c) => loop {
+                tokio::select! {
+                    message=c.rx.recv()=>{
+                        let Some(p)=message else{return Ok(c.closed())};
+                        match &p{
+                            S::Disconnected(reason)=>return Ok(Event::Closed{reason:reason.clone(),retry:false}),
+                            S::Accepted|S::Rejected(_)|S::Pong(_)=>{
+                                let pending=c.pending.pop_front().context("Response without matching command")?;
+                                if let Pending::Whisper(id,enabled)=pending{
+                                    if enabled&&matches!(p,S::Accepted){c.whispers.insert(id);}else{c.whispers.remove(&id);}
+                                }
                             }
+                            S::Challenge(_)|S::Welcome{..}|S::SnapshotEnd=>bail!("Duplicate session login"),
+                            _=>self.state.update(&p)?
                         }
-                        S::Challenge(_)|S::Welcome{..}|S::SnapshotEnd=>bail!("Duplicate session login"),
-                        _=>self.state.update(&p)?
+                        return Ok(Event::Packet(p));
                     }
-                    return Ok(Event::Packet(p));
+                    incoming=c.conn.read_datagram()=>{
+                        let Ok(bytes)=incoming else{return Ok(c.closed())};
+                        let Ok((h,data))=voice::parse(&bytes) else{continue};
+                        let Some(peer)=self.state.members.get(&h.sender) else{continue};
+                        if h.sender==self.state.session||matches!(h.route,Route::Channel(id) if peer.channel!=id||self.state.me().is_none_or(|m|m.channel!=id)){continue;}
+                        let now=Instant::now();self.state.speakers.insert(h.sender,now);
+                        return Ok(Event::Voice(h,data.to_vec(),now));
+                    }
+                    _=c.out.closed()=>return Ok(c.closed())
                 }
-                incoming=self.conn.read_datagram()=>{
-                    let Ok(bytes)=incoming else{return Ok(self.closed())};
-                    let Ok((h,data))=voice::parse(&bytes) else{continue};
-                    let Some(peer)=self.state.members.get(&h.sender) else{continue};
-                    if h.sender==self.state.session||matches!(h.route,Route::Channel(id) if peer.channel!=id||self.state.me().is_none_or(|m|m.channel!=id)){continue;}
-                    let now=Instant::now();self.state.speakers.insert(h.sender,now);
-                    return Ok(Event::Voice(h,data.to_vec(),now));
-                }
-                _=self.out.closed()=>return Ok(self.closed())
-            }
+            },
         }
     }
     pub fn transfers(&self) -> crate::files::Transfers {
-        crate::files::Transfers(self.conn.clone())
+        match &self.backend {
+            Backend::Caber(c) => crate::files::Transfers(Some(c.conn.clone())),
+            Backend::TeamSpeak(_) => crate::files::Transfers(None),
+        }
     }
     /// Let the server release the UID before the caller tears down Tokio.
     pub async fn shutdown(self) {
-        let _ = timeout(Duration::from_secs(2), async {
-            if self.out.send(C::Disconnect).await.is_ok() {
-                self.conn.closed().await;
+        match self.backend {
+            Backend::Caber(c) => {
+                let _ = timeout(Duration::from_secs(2), async {
+                    if c.out.send(C::Disconnect).await.is_ok() {
+                        c.conn.closed().await;
+                    }
+                })
+                .await;
             }
-        })
-        .await;
-    }
-}
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.tasks.abort_all();
-        self.conn.close(0u32.into(), b"disconnect");
+            Backend::TeamSpeak(ts) => ts.shutdown().await,
+        }
     }
 }
