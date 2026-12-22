@@ -1,18 +1,18 @@
 <div align="center">
 
-# SorceryVoice
+# Caber
 
 **Голосовая связь для команд на собственном сервере**
 
-[![CI](https://github.com/DevMewery/SorceryVoice/actions/workflows/ci.yml/badge.svg)](https://github.com/DevMewery/SorceryVoice/actions/workflows/ci.yml)
+[![CI](https://github.com/DevMewery/Caber/actions/workflows/ci.yml/badge.svg)](https://github.com/DevMewery/Caber/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-2024-333642?style=flat-square&logo=rust)
-![Platforms](https://img.shields.io/badge/Windows%20%7C%20Linux-x86__64-7043ce?style=flat-square)
-![Voice](https://img.shields.io/badge/Opus-QUIC-097556?style=flat-square)
+![Platforms](https://img.shields.io/badge/Windows%20%7C%20Linux-x86__64-2772c2?style=flat-square)
+![Voice](https://img.shields.io/badge/Opus-QUIC-5ea88a?style=flat-square)
 ![Version](https://img.shields.io/badge/version-0.1.0-333642?style=flat-square)
 
 [Быстрый старт](#первый-разговор) · [Установка на VPS](#сервер-на-linuxvps) · [Сборка](#сборка-из-исходников) · [Замеры](PERFORMANCE.md)
 
-![Клиент SorceryVoice: дерево голосовых каналов, участники, сведения о сервере и чат](SorceryVoice.png)
+![Клиент Caber: дерево голосовых каналов, участники, сведения о сервере и чат](Caber.png)
 
 </div>
 
@@ -27,35 +27,35 @@
 | **Голос** | Opus, шумоподавление RNNoise, передача по клавише или по голосу, шёпот и отдельная громкость для каждого собеседника. |
 | **Несколько серверов** | Слушайте до 16 подключений одновременно. Микрофон передаёт звук только на активную вкладку. |
 | **Общение** | Дерево каналов, общий и личный чат, обмен файлами и закладки. |
-| **Управление** | Четыре шаблона сервера, группы, права, блокировки и перенос профилей через `.sorcerybak`. |
+| **Управление** | Четыре шаблона сервера, группы, права, блокировки и перенос профилей через `.caberbak`. |
 | **Подключение** | QUIC и TLS 1.3, проверка отпечатка сертификата и идентификация клиента по ключу Ed25519. |
 
 Все три приложения написаны на Rust. В клиенте и менеджере используется
 нативный интерфейс egui. Сервер можно запускать без рабочего стола.
-У SorceryVoice собственный протокол, несовместимый с TeamSpeak.
+У Caber собственный протокол, несовместимый с TeamSpeak.
 
 ## Что запускать
 
 | Программа | Назначение | Документация |
 |---|---|---|
-| `sorcery-client` | Голос, шёпот, чаты, файлы, каналы, группы и модерация | [Клиент](CLIENT.md) |
-| `sorcery-server-manager` | Профили, запуск, настройки, ключи, статистика, резервные копии | [Менеджер](MANAGER.md) |
-| `sorcery-server` | Отдельный процесс без графики и аудиоустройств, со встроенной SQLite | [Сервер](SERVER.md) |
+| `caber-client` | Голос, шёпот, чаты, файлы, каналы, группы и модерация | [Клиент](CLIENT.md) |
+| `caber-server-manager` | Профили, запуск, настройки, ключи, статистика, резервные копии | [Менеджер](MANAGER.md) |
+| `caber-server` | Отдельный процесс без графики и аудиоустройств, со встроенной SQLite | [Сервер](SERVER.md) |
 
 Для домашнего ПК выбирайте `windows-x64` или `linux-x64`. Для Linux без
 графики — `vps-linux-x64` с консольным менеджером или `server-linux-x64`
 только с сервером. [Состав архивов и проверка SHA-256](#архивы).
 
-Готовые сборки доступны в разделе **Artifacts** успешного [запуска GitHub Actions](https://github.com/DevMewery/SorceryVoice/actions/workflows/ci.yml). Для скачивания войдите в GitHub.
+Готовые сборки доступны в разделе **Artifacts** успешного [запуска GitHub Actions](https://github.com/DevMewery/Caber/actions/workflows/ci.yml). Для скачивания войдите в GitHub.
 
 ## Первый разговор
 
 1. Распакуйте настольный ZIP. Оставьте менеджер и сервер в одном каталоге.
    На Windows запускайте файлы с расширением `.exe`, на Linux — `./имя-программы`.
-2. Запустите `sorcery-server-manager`. В мастере укажите новую папку профиля,
+2. Запустите `caber-server-manager`. В мастере укажите новую папку профиля,
    имя и шаблон сервера. Для первого запуска подойдёт `friends`, UDP-порт `9987`.
    Сохраните выданный одноразовый ключ ServerAdmin. Нажмите **Start**.
-3. Откройте `sorcery-client`, нажмите **Ctrl+K**, укажите `127.0.0.1:9987`
+3. Откройте `caber-client`, нажмите **Ctrl+K**, укажите `127.0.0.1:9987`
    и никнейм. Нажмите **Открыть cert.der** и выберите публичный сертификат из
    папки профиля. При удалённом подключении можно сверить BLAKE3 этого файла
    с администратором по независимому каналу. Отпечаток — не SHA-256 архива.
@@ -70,8 +70,8 @@
 
 По умолчанию клиент и менеджер рисуют интерфейс напрямую в буфер окна
 через `softbuffer`, без контекста OpenGL. На системах с аппаратным ускорением
-для сравнения доступен прежний режим eframe: `SORCERY_RENDERER=gl ./sorcery-client`
-или `$env:SORCERY_RENDERER='gl'` в PowerShell до запуска приложения.
+для сравнения доступен прежний режим eframe: `CABER_RENDERER=gl ./caber-client`
+или `$env:CABER_RENDERER='gl'` в PowerShell до запуска приложения.
 В Linux для графики нужен X11 или Wayland; для системного
 выбора файлов — XDG Desktop Portal, для трея — StatusNotifierWatcher.
 В Wayland глобальным клавишам нужен портал GlobalShortcuts. Можно запустить
@@ -87,9 +87,9 @@
 ```bash
 ROOT="$HOME/servers/friends"
 mkdir -p "$HOME/servers"
-./sorcery-server-manager --cli --root "$ROOT" init --yes --preset friends --name Friends --port 9987 --slots 32
-./sorcery-server-manager --cli --root "$ROOT" start
-./sorcery-server-manager --cli --root "$ROOT" status
+./caber-server-manager --cli --root "$ROOT" init --yes --preset friends --name Friends --port 9987 --slots 32
+./caber-server-manager --cli --root "$ROOT" start
+./caber-server-manager --cli --root "$ROOT" status
 ```
 
 Для доступа из интернета разрешите **входящий UDP 9987** или выбранный порт
@@ -99,28 +99,28 @@ mkdir -p "$HOME/servers"
 сервер. Для штатной остановки:
 
 ```bash
-./sorcery-server-manager --cli --root "$ROOT" stop
+./caber-server-manager --cli --root "$ROOT" stop
 ```
 
 Архив `server-linux-x64` содержит только сервер и документацию.
-При прямом запуске создайте отдельный профиль через `sorcery-server init`,
-затем запустите `sorcery-server run` с тем же `--root`. Примеры, параметры
+При прямом запуске создайте отдельный профиль через `caber-server init`,
+затем запустите `caber-server run` с тем же `--root`. Примеры, параметры
 и схема хранения приведены в [SERVER.md](SERVER.md).
 
 ## Данные и обновление
 
 | ОС | Конфигурация | Данные |
 |---|---|---|
-| Linux | `$XDG_CONFIG_HOME/sorceryvoice` или `~/.config/sorceryvoice` | `$XDG_DATA_HOME/sorceryvoice` или `~/.local/share/sorceryvoice` |
-| Windows | `%APPDATA%\SorceryVoice` | `%APPDATA%\SorceryVoice` |
+| Linux | `$XDG_CONFIG_HOME/caber` или `~/.config/caber` | `$XDG_DATA_HOME/caber` или `~/.local/share/caber` |
+| Windows | `%APPDATA%\Caber` | `%APPDATA%\Caber` |
 
-`default.sorceryid` — секретный ключ пользователя. `client.toml` хранит
+`default.caberid` — секретный ключ пользователя. `client.toml` хранит
 закладки и громкость, `audio.toml` — настройки звука, `manager.toml` —
 перечень профилей. Профиль сервера по умолчанию: `servers/default` внутри
 каталога данных. Параметр `--root` задаёт отдельный путь.
 
 Перед обновлением экспортируйте профиль через менеджер в новый
-`.sorcerybak`, остановите сервер, замените бинарники комплектом и проверьте
+`.caberbak`, остановите сервер, замените бинарники комплектом и проверьте
 `status` после запуска. Для отката используйте прежние бинарники и импорт
 копии в новый каталог. Копии содержат секреты. Из файлов профиля участникам
 можно передавать публичный `cert.der`; храните `key.der` и `admin.key` у себя.
@@ -180,7 +180,7 @@ export PATH="$HOME/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64/bin:$PATH"
 ```
 
 Скрипт сам находит статический `libunwind.a` и передаёт флаги линковки
-каждой из трёх программ. Путь вывода для кросс-сборки — `target/sv-cross`.
+каждой из трёх программ. Путь вывода для кросс-сборки — `target/cb-cross`.
 Настольная сборка Linux использует `target/x86_64-unknown-linux-gnu/release`,
 VPS — `target/vps/x86_64-unknown-linux-gnu/release`. Цель задаётся явно,
 чтобы настройки Cargo пользователя не меняли содержимое архива.
@@ -188,7 +188,7 @@ VPS — `target/vps/x86_64-unknown-linux-gnu/release`. Цель задаётся
 ### Архивы
 
 Все скрипты кладут в `dist/` ZIP и файл `*.zip.sha256` с контрольной суммой.
-Имя имеет вид `SorceryVoice-<версия>-<вариант>.zip`, версия берётся из
+Имя имеет вид `Caber-<версия>-<вариант>.zip`, версия берётся из
 `[workspace.package]` в `Cargo.toml`.
 
 | Команда | Вариант | Содержимое кроме документации |
@@ -209,10 +209,10 @@ VPS — `target/vps/x86_64-unknown-linux-gnu/release`. Цель задаётся
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo test --locked --no-default-features -p sorcery-server -p sorcery-server-manager
-./scripts/smoke.sh linux dist/SorceryVoice-0.1.0-linux-x64.zip
-./scripts/smoke.sh vps dist/SorceryVoice-0.1.0-vps-linux-x64.zip
-./scripts/smoke.sh server dist/SorceryVoice-0.1.0-server-linux-x64.zip
+cargo test --locked --no-default-features -p caber-server -p caber-server-manager
+./scripts/smoke.sh linux dist/Caber-0.1.0-linux-x64.zip
+./scripts/smoke.sh vps dist/Caber-0.1.0-vps-linux-x64.zip
+./scripts/smoke.sh server dist/Caber-0.1.0-server-linux-x64.zip
 ```
 
 Перед проверкой соберите нужные архивы. `smoke.sh` проверяет SHA-256,
@@ -228,7 +228,7 @@ cargo test --locked --no-default-features -p sorcery-server -p sorcery-server-ma
 
 ## Архитектура
 
-Библиотеки `sorcery-proto`, `sorcery-transport`, `sorcery-ui` и `sorcery-audio` отделены
+Библиотеки `caber-proto`, `caber-transport`, `caber-ui` и `caber-audio` отделены
 от трёх исполняемых программ. Менеджер запускает сервер отдельным процессом.
 Управление и передача файлов используют раздельные потоки QUIC, голос —
 QUIC DATAGRAM с Opus. Соединение защищено TLS 1.3, вход привязан к ключу

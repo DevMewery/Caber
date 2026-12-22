@@ -340,7 +340,7 @@ impl Reactor {
 
         'read: loop {
             let off = self.read_buf.len();
-            // SorceryVoice: short PCM fragments and timing replies are common.
+            // Caber: short PCM fragments and timing replies are common.
             // Larger messages accumulate via in_progress_read below.
             self.read_buf.resize(off + 8192, 0);
 

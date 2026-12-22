@@ -9,16 +9,16 @@ archive=$(realpath -- "$2")
 (cd "$(dirname -- "$archive")" && sha256sum -c "$(basename -- "$archive").sha256")
 tmp=$(mktemp -d)
 root="$tmp/server profile"
-manager="$tmp/bin/sorcery-server-manager"
-server="$tmp/bin/sorcery-server"
-client="$tmp/bin/sorcery-client"
+manager="$tmp/bin/caber-server-manager"
+server="$tmp/bin/caber-server"
+client="$tmp/bin/caber-client"
 running=false
 cleanup() {
     if $running; then "$manager" --cli --root "$root" stop || return 1; fi
     rm -rf -- "$tmp"
 }
 trap cleanup EXIT
-unset SORCERY_SERVER_BIN
+unset CABER_SERVER_BIN
 export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data"
 unzip -q "$archive" -d "$tmp/bin"
 [[ -x $server ]]
@@ -47,12 +47,12 @@ if [[ $mode != server ]]; then
         printf '/list\n/quit\n' | timeout 30 "$client" --cli "127.0.0.1:$port" \
             --no-desktop --no-audio --cert "$root/cert.der" --save smoke >"$tmp/client"
         grep -Fq SmokeTest "$tmp/client"
-        grep -Fq 'servers.smoke' "$XDG_CONFIG_HOME/sorceryvoice/client.toml"
+        grep -Fq 'servers.smoke' "$XDG_CONFIG_HOME/caber/client.toml"
     fi
-    "$manager" --cli --root "$root" export "$tmp/check.sorcerybak"
+    "$manager" --cli --root "$root" export "$tmp/check.caberbak"
     "$manager" --cli --root "$root" stop
     running=false
-    "$manager" --cli --root "$tmp/restored" import "$tmp/check.sorcerybak"
+    "$manager" --cli --root "$tmp/restored" import "$tmp/check.caberbak"
     cmp "$root/cert.der" "$tmp/restored/cert.der"
     root="$tmp/restored"
     running=true

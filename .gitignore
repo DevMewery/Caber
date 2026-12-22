@@ -6,8 +6,8 @@ server.db*
 server.log
 admin.addr
 profile.lock
-*.sorceryid
-*.sorcerybak
+*.caberid
+*.caberbak
 cert.der
 *.pem
 *.pfx

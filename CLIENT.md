@@ -1,9 +1,9 @@
-# SorceryVoice — клиент, фаза 6
+# Caber — клиент, фаза 6
 
-Запустите `sorcery-client` или дважды щёлкните `sorcery-client.exe`.
-Интерфейс egui рисуется в буфер окна, доступен также eframe/OpenGL (`SORCERY_RENDERER=gl`). На Linux поддерживаются
+Запустите `caber-client` или дважды щёлкните `caber-client.exe`.
+Интерфейс egui рисуется в буфер окна, доступен также eframe/OpenGL (`CABER_RENDERER=gl`). На Linux поддерживаются
 X11 и Wayland; для выбора файлов нужен работающий XDG Desktop Portal.
-Для чата без устройств откройте `sorcery-client --no-audio`.
+Для чата без устройств откройте `caber-client --no-audio`.
 
 ## Графический клиент
 
@@ -40,13 +40,13 @@ X11 и Wayland; для выбора файлов нужен работающий
 Вкладки позволяют слушать до 16 серверов. Микрофон направляется только
 на выбранный подключённый сервер. Выбор неподключённой вкладки останавливает
 передачу. Для скрытия окна используйте значок трея, когда он доступен.
-В меню трея выберите «Показать SorceryVoice» для возврата. На Wayland
+В меню трея выберите «Показать Caber» для возврата. На Wayland
 используется сворачивание через композитор; назначенными через портал
 сочетаниями управляет рабочий стол. Закрытие основного окна завершает клиент.
 
 ```bash
-./sorcery-client --gui @home @team
-./sorcery-client --gui 127.0.0.1:9987 --cert ./cert.der --nick Merlin
+./caber-client --gui @home @team
+./caber-client --gui 127.0.0.1:9987 --cert ./cert.der --nick Merlin
 ```
 
 Для терминального режима передайте `--cli`. При наличии адресов без
@@ -59,15 +59,15 @@ X11 и Wayland; для выбора файлов нужен работающий
 Файлы `key.der` и `admin.key` для подключения не нужны.
 
 ```bash
-./sorcery-client 127.0.0.1:9987 --cert ./cert.der --nick Merlin --save home
-./sorcery-client @home
+./caber-client 127.0.0.1:9987 --cert ./cert.der --nick Merlin --save home
+./caber-client @home
 ```
 
 В Windows из `cmd.exe`:
 
 ```bat
-start "" /wait sorcery-client.exe 127.0.0.1:9987 --cert cert.der --nick Merlin --save home
-start "" /wait sorcery-client.exe @home
+start "" /wait caber-client.exe 127.0.0.1:9987 --cert cert.der --nick Merlin --save home
+start "" /wait caber-client.exe @home
 ```
 
 Без `--cert` и `--pin` при прямом подключении клиент выводит полученный
@@ -79,15 +79,15 @@ start "" /wait sorcery-client.exe @home
 ввод скрыт, пароль не записывается в закладку.
 
 Имена DNS, IPv4, IPv6 (с портом — `[::1]:9987`); порт по умолчанию 9987.
-Несколько серверов: `./sorcery-client @home @team`. Первое подключение в
+Несколько серверов: `./caber-client @home @team`. Первое подключение в
 списке назначено активным. `/servers` показывает номера, `/switch 2`
 выбирает активное. Если первый сервер недоступен, выберите другой вручную.
 Слушать можно все подключения, передавать голос — только в активное.
 `/close` отключает выбранный сервер, `/quit` завершает клиент.
 
 По умолчанию используется постоянная Ed25519 Identity:
-`default.sorceryid` в `%APPDATA%\SorceryVoice` или
-`${XDG_CONFIG_HOME:-~/.config}/sorceryvoice`. Там же `client.toml`
+`default.caberid` в `%APPDATA%\Caber` или
+`${XDG_CONFIG_HOME:-~/.config}/caber`. Там же `client.toml`
 с закладками и локальной громкостью по UID. `--identity PATH` выбирает
 существующий файл; `--export-identity PATH` экспортирует в новый файл.
 Это секретный ключ без шифрования. Для двух клиентов на одном сервере
@@ -144,7 +144,7 @@ start "" /wait sorcery-client.exe @home
 
 ## Встраивание и проверки
 
-* `sorcery-transport` — общий для клиента и сервера адаптер Quinn и
+* `caber-transport` — общий для клиента и сервера адаптер Quinn и
   кадрирование. В клиентской release-сборке нет серверной зависимости.
 * `session::Session` проверяет закреплённый отпечаток и сертификат WebPKI,
   подписывает challenge с TLS exporter, принимает снимок и изменения.
@@ -165,8 +165,8 @@ start "" /wait sorcery-client.exe @home
 Из корня workspace (зависимости сборки указаны в `AUDIO.md`):
 
 ```bash
-cargo build --locked --release -p sorcery-client
-cargo test --locked -p sorcery-client --test live
+cargo build --locked --release -p caber-client
+cargo test --locked -p caber-client --test live
 ```
 
 Тесты поднимают сервер на loopback со случайным портом и проверяют

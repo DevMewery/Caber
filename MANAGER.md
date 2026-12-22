@@ -1,8 +1,8 @@
-# SorceryVoice — менеджер серверов
+# Caber — менеджер серверов
 
-Распакуйте сборку в постоянную папку. `sorcery-server-manager` ищет рядом
-`sorcery-server` (на Windows оба файла с расширением `.exe`). Другой путь
-к серверу можно задать переменной `SORCERY_SERVER_BIN`.
+Распакуйте сборку в постоянную папку. `caber-server-manager` ищет рядом
+`caber-server` (на Windows оба файла с расширением `.exe`). Другой путь
+к серверу можно задать переменной `CABER_SERVER_BIN`.
 
 ## Рабочий стол
 
@@ -35,7 +35,7 @@ Live показывает до 512 последних строк, память �
 меню доступно также без аргументов. Пример для Bash:
 
 ```bash
-M=./sorcery-server-manager
+M=./caber-server-manager
 ROOT="$HOME/servers/clan"
 "$M" --cli init --root "$ROOT"
 "$M" --cli start --root "$ROOT"
@@ -62,11 +62,11 @@ ROOT="$HOME/servers/clan"
 | `firewall` | Команды для Linux или добавление правила Windows |
 | `stop` | Штатное завершение |
 
-Без `--root` используется `servers/default` в каталоге данных SorceryVoice.
+Без `--root` используется `servers/default` в каталоге данных Caber.
 Список папок — `manager.toml` в каталоге конфигурации. На Linux это
-`$XDG_DATA_HOME/sorceryvoice` и `$XDG_CONFIG_HOME/sorceryvoice` (обычно
-`~/.local/share/sorceryvoice` и `~/.config/sorceryvoice`); на Windows —
-`%APPDATA%\SorceryVoice`.
+`$XDG_DATA_HOME/caber` и `$XDG_CONFIG_HOME/caber` (обычно
+`~/.local/share/caber` и `~/.config/caber`); на Windows —
+`%APPDATA%\Caber`.
 
 ## Сеть и автозапуск
 
@@ -96,8 +96,8 @@ CurrentVersion\Run`. Для `firewall` нужны права администр�
 ## Резервные копии
 
 ```bash
-"$M" --cli export --root "$ROOT" "$HOME/clan.sorcerybak"
-"$M" --cli import --root "$HOME/servers/restored" "$HOME/clan.sorcerybak"
+"$M" --cli export --root "$ROOT" "$HOME/clan.caberbak"
+"$M" --cli import --root "$HOME/servers/restored" "$HOME/clan.caberbak"
 ```
 
 Укажите новый файл и новую папку внутри существующих родительских папок.
@@ -113,11 +113,11 @@ CurrentVersion\Run`. Для `firewall` нужны права администр�
 ## Сборка из корня workspace
 
 ```bash
-cargo build --locked --release -p sorcery-server -p sorcery-server-manager
-cargo build --locked --release --no-default-features -p sorcery-server-manager --target-dir target/vps
+cargo build --locked --release -p caber-server -p caber-server-manager
+cargo build --locked --release --no-default-features -p caber-server-manager --target-dir target/vps
 ```
 
-Для второй команды скопируйте `sorcery-server` из `target/release` рядом
-с `target/vps/release/sorcery-server-manager`. Графическая сборка использует
-egui и буфер окна (либо eframe/OpenGL при `SORCERY_RENDERER=gl`), поддерживает X11 и Wayland. На VPS графические
+Для второй команды скопируйте `caber-server` из `target/release` рядом
+с `target/vps/release/caber-server-manager`. Графическая сборка использует
+egui и буфер окна (либо eframe/OpenGL при `CABER_RENDERER=gl`), поддерживает X11 и Wayland. На VPS графические
 библиотеки менеджеру без default features не требуются.

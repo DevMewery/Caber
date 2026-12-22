@@ -12,7 +12,7 @@ edition = "2024"
 rust-version = "1.85"
 
 [workspace.dependencies]
-sorcery-proto = { path = "crates/sorcery-proto" }
+caber-proto = { path = "crates/caber-proto" }
 cpal = "0.18.2"
 rtrb = "0.3"
 nnnoiseless = { version = "0.5.2", default-features = false }
@@ -38,8 +38,8 @@ strip = true
 [profile.release.package.nnnoiseless]
 opt-level = 3
 
-[profile.release.package.sorcery-audio]
+[profile.release.package.caber-audio]
 opt-level = 3
 
-[profile.release.package.sorcery-ui]
+[profile.release.package.caber-ui]
 opt-level = 3

@@ -1,4 +1,4 @@
-name: SorceryVoice
+name: Caber
 
 on:
   push:
@@ -47,10 +47,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           ./build.sh linux
-          ./scripts/smoke.sh linux dist/SorceryVoice-*-linux-x64.zip
+          ./scripts/smoke.sh linux dist/Caber-*-linux-x64.zip
           ./build.sh source
           unzip -q dist/*-source.zip -d "$RUNNER_TEMP/sources"
-          cd "$RUNNER_TEMP/sources/SorceryVoice"
+          cd "$RUNNER_TEMP/sources/Caber"
           cargo metadata --locked --no-deps --format-version 1 >/dev/null
       - name: Windows release and archive smoke test
         if: runner.os == 'Windows'
@@ -60,15 +60,15 @@ jobs:
           $zip = Get-Item dist/*-windows-x64.zip
           $expected = (Get-Content "$($zip.FullName).sha256").Split(' ')[0]
           if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
-          $dir = Join-Path $env:RUNNER_TEMP 'SorceryVoice smoke'
+          $dir = Join-Path $env:RUNNER_TEMP 'Caber smoke'
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dir
-          foreach ($bin in 'sorcery-server','sorcery-server-manager','sorcery-client') {
+          foreach ($bin in 'caber-server','caber-server-manager','caber-client') {
             $proc = Start-Process -FilePath "$dir/$bin.exe" -ArgumentList '--version' -Wait -PassThru
             if ($proc.ExitCode -ne 0) { throw "$bin failed: $($proc.ExitCode)" }
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: SorceryVoice-${{ runner.os }}-x64
+          name: Caber-${{ runner.os }}-x64
           path: |
             dist/*.zip
             dist/*.zip.sha256
@@ -84,22 +84,22 @@ jobs:
       - name: Check server dependency boundary
         run: |
           rustup override set 1.85.1
-          cargo tree --locked --no-default-features -p sorcery-server -p sorcery-server-manager \
+          cargo tree --locked --no-default-features -p caber-server -p caber-server-manager \
             --edges normal --prefix none > "$RUNNER_TEMP/dependencies"
-          if grep -E '^(eframe|egui|winit|cpal|sorcery-audio|sorcery-client|rfd) ' "$RUNNER_TEMP/dependencies"; then
+          if grep -E '^(eframe|egui|winit|cpal|caber-audio|caber-client|rfd) ' "$RUNNER_TEMP/dependencies"; then
             echo 'Desktop dependency in a headless target' >&2
             exit 1
           fi
       - name: Build and verify server and VPS packages
         run: |
-          cargo test --locked --no-default-features -p sorcery-server -p sorcery-server-manager
+          cargo test --locked --no-default-features -p caber-server -p caber-server-manager
           ./build.sh server
           ./build.sh vps
           ./scripts/smoke.sh server dist/*-server-linux-x64.zip
           ./scripts/smoke.sh vps dist/*-vps-linux-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: SorceryVoice-headless-x64
+          name: Caber-headless-x64
           path: |
             dist/*.zip
             dist/*.zip.sha256

@@ -1,17 +1,17 @@
-# SorceryVoice — headless-сервер
+# Caber — headless-сервер
 
 Для сборки сервера достаточно Rust 1.85+ и системной цепочки сборки C.
-SQLite встроена. Сборка `-p sorcery-server` не собирает CPAL или GUI.
+SQLite встроена. Сборка `-p caber-server` не собирает CPAL или GUI.
 
 ```sh
-cargo build --locked --release -p sorcery-server
-./target/release/sorcery-server init --root ./my-server --name "Ночной рейд" --preset clan --slots 32
-./target/release/sorcery-server run --root ./my-server
+cargo build --locked --release -p caber-server
+./target/release/caber-server init --root ./my-server --name "Ночной рейд" --preset clan --slots 32
+./target/release/caber-server run --root ./my-server
 ```
 
-На Windows запускайте `.\target\release\sorcery-server.exe` с теми же
+На Windows запускайте `.\target\release\caber-server.exe` с теми же
 параметрами. Без `--root` используется `servers/default` внутри пользовательского
-каталога данных SorceryVoice. `init` принимает только пустой либо новый каталог.
+каталога данных Caber. `init` принимает только пустой либо новый каталог.
 Сохраните выведенный **First admin privilege key**: он одноразовый, в БД
 остаётся хеш. Сертификат проверяется клиентом по отпечатку BLAKE3 от DER.
 Для использования как доверенного корня имя сертификата — `localhost`,
@@ -38,7 +38,7 @@ SIGTERM на Unix, либо IPC. Изменения порта применяю�
 
 `storage::init`, `storage::load_config` и `admin::request` доступны как Rust API.
 Менеджер читает `admin.addr` как `SocketAddr`, ключ — через `AdminKey::new`.
-Команды и формат описаны в `sorcery-proto/src/admin.rs` и `PROTOCOL.md`.
+Команды и формат описаны в `caber-proto/src/admin.rs` и `PROTOCOL.md`.
 Результат `PrepareBackup` содержит ID подкаталога. Снимок включает секреты,
 его следует хранить с теми же правами, что и профиль.
 
@@ -76,6 +76,6 @@ SIGTERM на Unix, либо IPC. Изменения порта применяю�
   шифрование, QUIC Streams и Datagrams остаются обязательными в обоих режимах.
 
 ```sh
-cargo test --locked -p sorcery-server
-cargo test --locked -p sorcery-server --test live -- --nocapture
+cargo test --locked -p caber-server
+cargo test --locked -p caber-server --test live -- --nocapture
 ```

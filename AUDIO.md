@@ -1,4 +1,4 @@
-# SorceryVoice — аудиоядро
+# Caber — аудиоядро
 
 Сборка из корня workspace (Rust 1.85+, CMake, компилятор C).
 На Linux нужны pkg-config, clang/libclang и заголовки ALSA, PipeWire,
@@ -10,10 +10,10 @@ clang libclang-dev libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libpulse-de
 
 ```sh
 cargo test --locked --workspace
-cargo run --locked --release -p sorcery-audio --example loopback
-cargo run --locked --release -p sorcery-audio --example loopback -- --denoise
-cargo run --locked --release -p sorcery-audio --example mic_test
-cargo run --locked --release -p sorcery-audio --example mic_test -- --monitor
+cargo run --locked --release -p caber-audio --example loopback
+cargo run --locked --release -p caber-audio --example loopback -- --denoise
+cargo run --locked --release -p caber-audio --example mic_test
+cargo run --locked --release -p caber-audio --example mic_test -- --monitor
 ```
 
 `loopback` прогоняет 500 синтетических кадров через кодирование, потерю

@@ -1,0 +1,17 @@
+[package]
+name = "caber-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+caber-proto.workspace = true
+thiserror.workspace = true
+rtrb.workspace = true
+nnnoiseless.workspace = true
+audiopus.workspace = true
+audiopus_sys.workspace = true
+cpal.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { workspace = true, features = ["pipewire", "pulseaudio"] }

@@ -2,7 +2,7 @@
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
-    throw 'SorceryVoice requires Windows x64.'
+    throw 'Caber requires Windows x64.'
 }
 
 Push-Location -LiteralPath $PSScriptRoot
@@ -28,22 +28,22 @@ try {
         throw 'Cannot read workspace.package.version from Cargo.toml.'
     }
 
-    $docs = 'README.md', 'CLIENT.md', 'SERVER.md', 'MANAGER.md', 'AUDIO.md', 'PROTOCOL.md', 'PERFORMANCE.md', 'SorceryVoice.png'
+    $docs = 'README.md', 'CLIENT.md', 'SERVER.md', 'MANAGER.md', 'AUDIO.md', 'PROTOCOL.md', 'PERFORMANCE.md', 'Caber.png'
     $files = foreach ($doc in $docs) {
         Get-Item -LiteralPath $doc
     }
 
-    & cargo build --release --locked --bins -p sorcery-client -p sorcery-server -p sorcery-server-manager --target-dir target --target $target
+    & cargo build --release --locked --bins -p caber-client -p caber-server -p caber-server-manager --target-dir target --target $target
     if ($LASTEXITCODE -ne 0) {
         throw "cargo build failed with exit code $LASTEXITCODE."
     }
-    foreach ($binary in 'sorcery-client.exe', 'sorcery-server.exe', 'sorcery-server-manager.exe') {
+    foreach ($binary in 'caber-client.exe', 'caber-server.exe', 'caber-server-manager.exe') {
         $files += Get-Item -LiteralPath "target/$target/release/$binary"
     }
 
     $dist = Join-Path $PSScriptRoot 'dist'
     $null = [IO.Directory]::CreateDirectory($dist)
-    $name = "SorceryVoice-$version-windows-x64.zip"
+    $name = "Caber-$version-windows-x64.zip"
     $zip = Join-Path $dist $name
     $temp = Join-Path $dist ([guid]::NewGuid().ToString('N') + '.zip')
     try {

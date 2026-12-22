@@ -1,0 +1,13 @@
+[package]
+name = "caber-transport"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+caber-proto.workspace = true
+anyhow = "1"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio","rustls-ring"] }
+
+[target.'cfg(windows)'.dependencies]
+tokio = { version = "1", features = ["net"] }

@@ -545,6 +545,138 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "caber-audio"
+version = "0.1.0"
+dependencies = [
+ "audiopus",
+ "audiopus_sys",
+ "caber-proto",
+ "cpal",
+ "nnnoiseless",
+ "rtrb",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "caber-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ashpd",
+ "blake3",
+ "caber-audio",
+ "caber-proto",
+ "caber-server",
+ "caber-transport",
+ "caber-ui",
+ "clap",
+ "eframe",
+ "egui-phosphor",
+ "futures-util",
+ "global-hotkey",
+ "image",
+ "ksni",
+ "quinn",
+ "rfd",
+ "rpassword",
+ "rustls",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml 0.8.2",
+ "tray-icon",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "caber-proto"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "chacha20poly1305",
+ "directories",
+ "ed25519-dalek",
+ "postcard",
+ "rand_core 0.6.4",
+ "serde",
+ "serde-big-array",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "caber-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arc-swap",
+ "argon2",
+ "blake3",
+ "bytes",
+ "caber-proto",
+ "caber-transport",
+ "fs2",
+ "postcard",
+ "quinn",
+ "rand_core 0.6.4",
+ "rcgen",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "sysinfo",
+ "tempfile",
+ "tokio",
+ "toml 0.8.2",
+]
+
+[[package]]
+name = "caber-server-manager"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "caber-proto",
+ "caber-server",
+ "caber-ui",
+ "clap",
+ "eframe",
+ "fs2",
+ "igd-next",
+ "postcard",
+ "rand_core 0.6.4",
+ "rpassword",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml 0.8.2",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "caber-transport"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "caber-proto",
+ "quinn",
+ "tokio",
+]
+
+[[package]]
+name = "caber-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "egui",
+ "egui-winit",
+ "softbuffer",
+ "winit",
+]
+
+[[package]]
 name = "cairo-rs"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4408,138 +4540,6 @@ dependencies = [
  "web-sys",
  "windows-sys 0.61.2",
  "x11rb",
-]
-
-[[package]]
-name = "sorcery-audio"
-version = "0.1.0"
-dependencies = [
- "audiopus",
- "audiopus_sys",
- "cpal",
- "nnnoiseless",
- "rtrb",
- "sorcery-proto",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "sorcery-client"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "ashpd",
- "blake3",
- "clap",
- "eframe",
- "egui-phosphor",
- "futures-util",
- "global-hotkey",
- "image",
- "ksni",
- "quinn",
- "rfd",
- "rpassword",
- "rustls",
- "serde",
- "sorcery-audio",
- "sorcery-proto",
- "sorcery-server",
- "sorcery-transport",
- "sorcery-ui",
- "tempfile",
- "tokio",
- "toml 0.8.2",
- "tray-icon",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "sorcery-proto"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "chacha20poly1305",
- "directories",
- "ed25519-dalek",
- "postcard",
- "rand_core 0.6.4",
- "serde",
- "serde-big-array",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "sorcery-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arc-swap",
- "argon2",
- "blake3",
- "bytes",
- "fs2",
- "postcard",
- "quinn",
- "rand_core 0.6.4",
- "rcgen",
- "rusqlite",
- "rustls",
- "serde",
- "sorcery-proto",
- "sorcery-transport",
- "sysinfo",
- "tempfile",
- "tokio",
- "toml 0.8.2",
-]
-
-[[package]]
-name = "sorcery-server-manager"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "clap",
- "eframe",
- "fs2",
- "igd-next",
- "postcard",
- "rand_core 0.6.4",
- "rpassword",
- "rusqlite",
- "rustls",
- "serde",
- "sorcery-proto",
- "sorcery-server",
- "sorcery-ui",
- "tempfile",
- "tokio",
- "toml 0.8.2",
- "windows-sys 0.61.2",
- "zip",
-]
-
-[[package]]
-name = "sorcery-transport"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "quinn",
- "sorcery-proto",
- "tokio",
-]
-
-[[package]]
-name = "sorcery-ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "egui",
- "egui-winit",
- "softbuffer",
- "winit",
 ]
 
 [[package]]
