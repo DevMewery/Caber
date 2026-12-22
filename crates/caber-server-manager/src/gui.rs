@@ -24,20 +24,20 @@ const PANEL: Color32 = Color32::from_rgb(16, 25, 36);
 const PRESETS: [(Preset, &str, &str); 4] = [
     (
         Preset::Clan,
-        "Игровой клан / Рейды",
+        "Gaming Clan / Raids",
         "Clan  •  Raid, Squad 1, Squad 2, AFK",
     ),
     (
         Preset::Friends,
-        "Компания друзей",
-        "Friends  •  Lounge, Music (128 кбит/с), AFK",
+        "Friends Group",
+        "Friends  •  Lounge, Music (128 kbps), AFK",
     ),
     (
         Preset::Esports,
-        "Киберспорт / Команды",
+        "Esports / Teams",
         "Match  •  Team A, Team B, Spectators, AFK",
     ),
-    (Preset::Empty, "Пустой сервер", "Только Lobby"),
+    (Preset::Empty, "Empty Server", "Lobby only"),
 ];
 
 pub fn run() -> Result<()> {
@@ -131,7 +131,7 @@ fn primary(ui: &mut Ui, label: &str) -> bool {
 fn copy(ui: &mut Ui, value: &str) {
     ui.horizontal_wrapped(|ui| {
         ui.monospace(value);
-        if ui.button("Копировать").clicked() {
+        if ui.button("Copy").clicked() {
             ui.ctx().copy_text(value.to_owned());
         }
     });
@@ -190,7 +190,7 @@ impl Manager {
         self.groups.clear();
         self.message.clear();
         self.error = false;
-        self.state = "Проверка…".into();
+        self.state = "Checking…".into();
         self.next = Instant::now();
     }
     fn select(&mut self, root: PathBuf) {
@@ -230,7 +230,7 @@ impl Manager {
                 m.next = Instant::now();
                 match result {
                     Ok(value) => {
-                        m.message = "Готово".into();
+                        m.message = "Done".into();
                         done(m, value)
                     }
                     Err(e) => m.fail(e),
@@ -267,10 +267,10 @@ impl Manager {
                     return Ok(None);
                 }
                 let Reply::Status(stats) = request(&root, Command::Status)? else {
-                    bail!("Ошибка Status")
+                    bail!("Status error")
                 };
                 let Reply::Logs { cursor, lines } = request(&root, Command::Logs { after })? else {
-                    bail!("Ошибка Logs")
+                    bail!("Logs error")
                 };
                 Ok(Some((stats, cursor, lines)))
             })();
@@ -283,14 +283,14 @@ impl Manager {
                 m.stats = None;
                 match result {
                     Ok(Some((stats, cursor, lines))) => {
-                        m.state = "В сети".into();
+                        m.state = "Online".into();
                         m.stats = Some(stats);
                         m.cursor = cursor;
                         m.logs.extend(lines);
                         m.logs.drain(..m.logs.len().saturating_sub(512));
                     }
                     Ok(None) => {
-                        m.state = "Остановлен".into();
+                        m.state = "Stopped".into();
                         m.cursor = 0;
                     }
                     Err(e) => m.state = format!("IPC: {e:#}"),
@@ -303,7 +303,7 @@ impl Manager {
         ui.heading(RichText::new("Caber").color(BLUE).strong());
         ui.small("SERVER MANAGER");
         ui.add_space(12.);
-        if primary(ui, "+  Новый сервер") {
+        if primary(ui, "+  New Server") {
             self.clear();
             self.page = Page::Setup;
             self.config = Config::default();
@@ -315,7 +315,7 @@ impl Manager {
             }
         }
         ui.separator();
-        ui.strong("Профили");
+        ui.strong("Profiles");
         egui::ScrollArea::vertical()
             .max_height(ui.available_height().max(200.) - 185.)
             .show(ui, |ui| {
@@ -335,9 +335,9 @@ impl Manager {
                 }
             });
         ui.separator();
-        ui.label("Путь к профилю");
+        ui.label("Profile path");
         ui.add(egui::TextEdit::singleline(&mut self.folder).desired_width(160.));
-        if ui.button("Добавить папку").clicked() {
+        if ui.button("Add folder").clicked() {
             let root = PathBuf::from(&self.folder);
             self.job(
                 move |_| {
@@ -350,15 +350,15 @@ impl Manager {
                 },
             );
         }
-        if ui.button("Импорт архива…").clicked() {
+        if ui.button("Import archive…").clicked() {
             self.page = Page::Import;
             self.folder.clear();
         }
     }
     fn fields(&mut self, ui: &mut Ui, init: bool) {
         let s = &mut self.config.settings;
-        field(ui, "Название сервера", &mut s.name);
-        ui.label("Приветствие");
+        field(ui, "Server name", &mut s.name);
+        ui.label("Welcome message");
         ui.add(
             egui::TextEdit::multiline(&mut s.welcome)
                 .desired_rows(3)
@@ -367,34 +367,34 @@ impl Manager {
         ui.horizontal(|ui| {
             ui.label("UDP");
             ui.add(egui::DragValue::new(&mut s.port).range(1..=65535));
-            ui.label("Слоты");
+            ui.label("Slots");
             ui.add(egui::DragValue::new(&mut s.slots).range(8..=1024));
         });
         ui.label(if init {
-            "Пароль (необязательно)"
+            "Password (optional)"
         } else {
-            "Новый пароль (пусто — сохранить текущий)"
+            "New password (leave empty to keep current)"
         });
         ui.add_enabled(
             !self.remove,
             egui::TextEdit::singleline(&mut self.password).password(true),
         );
         if !init {
-            ui.checkbox(&mut self.remove, "Снять пароль");
-            ui.checkbox(&mut s.upnp, "UPnP при запуске");
+            ui.checkbox(&mut self.remove, "Remove password");
+            ui.checkbox(&mut s.upnp, "UPnP on start");
         }
     }
     fn setup(&mut self, ui: &mut Ui) {
         match self.page {
             Page::Setup => {
-                ui.heading("1 / 3    Параметры сервера");
+                ui.heading("1 / 3    Server Settings");
                 ui.separator();
-                field(ui, "Новая или пустая папка", &mut self.folder);
+                field(ui, "New or empty folder", &mut self.folder);
                 self.fields(ui, true);
-                if primary(ui, "Выбрать каналы") {
+                if primary(ui, "Choose Channels") {
                     if self.folder.trim().is_empty() || self.config.settings.name.trim().is_empty()
                     {
-                        self.fail(anyhow::anyhow!("Укажите папку и название"));
+                        self.fail(anyhow::anyhow!("Specify both folder and server name"));
                     } else {
                         self.message.clear();
                         self.page = Page::Template;
@@ -402,19 +402,19 @@ impl Manager {
                 }
             }
             Page::Template => {
-                ui.heading("2 / 3    Структура каналов");
+                ui.heading("2 / 3    Channel Layout");
                 ui.separator();
                 for (p, name, preview) in PRESETS {
                     ui.radio_value(&mut self.preset, p, name);
                     ui.weak(preview);
                 }
-                ui.label("Opus 64 кбит/с  ·  Spacer для разделов  ·  TLS и SQLite автоматически");
-                ui.checkbox(&mut self.config.settings.upnp, "Пробросить UDP через UPnP");
+                ui.label("Opus 64 kbps  ·  Spacer sections  ·  Automatic TLS & SQLite");
+                ui.checkbox(&mut self.config.settings.upnp, "Forward UDP port via UPnP");
                 ui.horizontal(|ui| {
-                    if ui.button("Назад").clicked() {
+                    if ui.button("Back").clicked() {
                         self.page = Page::Setup;
                     }
-                    if primary(ui, "Создать сервер") {
+                    if primary(ui, "Create Server") {
                         let (root, c, p, password) = (
                             PathBuf::from(&self.folder),
                             self.config.clone(),
@@ -445,15 +445,15 @@ impl Manager {
                 });
             }
             _ => {
-                ui.heading("3 / 3    Сервер создан");
+                ui.heading("3 / 3    Server Created");
                 ui.separator();
-                ui.label("Первый одноразовый ключ ServerAdmin. Сохраните до выхода из мастера.");
+                ui.label("Initial one-time ServerAdmin key. Save it before leaving the wizard.");
                 copy(ui, &self.key);
                 self.addresses(ui);
-                if primary(ui, "Запустить сервер") {
+                if primary(ui, "Start Server") {
                     self.launch(false);
                 }
-                if ui.button("К панели управления").clicked() {
+                if ui.button("Open Dashboard").clicked() {
                     self.page = Page::Live;
                 }
             }
@@ -477,10 +477,10 @@ impl Manager {
                 "LAN   {}     WAN   {}     UPnP   {}",
                 ip(n.lan),
                 ip(n.wan),
-                if n.mapped { "активен" } else { "—" }
+                if n.mapped { "active" } else { "—" }
             ));
             if let Some(addr) = n.address(*port) {
-                ui.label("Адрес для друзей");
+                ui.label("Address for friends");
                 copy(ui, &addr);
             }
             for note in &n.notes {
@@ -517,7 +517,7 @@ impl Manager {
             ui.horizontal_wrapped(|ui| {
                 for (label, value) in [
                     (
-                        "Онлайн",
+                        "Online",
                         format!("{}/{}", s.online.len(), self.config.settings.slots),
                     ),
                     (
@@ -529,9 +529,9 @@ impl Manager {
                             s.uptime_s % 60
                         ),
                     ),
-                    ("RAM", format!("{:.1} МиБ", s.rss_bytes as f64 / 1048576.)),
+                    ("RAM", format!("{:.1} MiB", s.rss_bytes as f64 / 1048576.)),
                     ("CPU", format!("{:.1}%", s.cpu_millicores as f64 / 10.)),
-                    ("RX / TX", format!("{} / {} Б", s.rx_bytes, s.tx_bytes)),
+                    ("RX / TX", format!("{} / {} B", s.rx_bytes, s.tx_bytes)),
                 ] {
                     ui.add(
                         egui::Label::new(
@@ -544,11 +544,11 @@ impl Manager {
                 }
             });
             ui.separator();
-            ui.strong("Участники");
+            ui.strong("Members");
             if s.online.is_empty() {
-                ui.weak("Нет подключений");
+                ui.weak("No active connections");
             } else {
-                field(ui, "Причина исключения или бана", &mut self.reason);
+                field(ui, "Kick or ban reason", &mut self.reason);
                 egui::ScrollArea::vertical()
                     .id_salt("members")
                     .max_height(172.)
@@ -556,7 +556,7 @@ impl Manager {
                         for member in &s.online {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(format!(
-                                    "#{}  {}  /  канал {}",
+                                    "#{}  {}  /  channel {}",
                                     member.session, member.nick, member.channel
                                 ));
                                 if ui.button("Kick").clicked() {
@@ -582,7 +582,7 @@ impl Manager {
             self.job(move |r| request(&r, cmd), |_, _| {});
         }
         ui.separator();
-        ui.strong("Консоль");
+        ui.strong("Console");
         egui::Frame::new().fill(BG).inner_margin(10).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             egui::ScrollArea::vertical()
@@ -591,7 +591,7 @@ impl Manager {
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     if self.logs.is_empty() {
-                        ui.weak("Ожидание событий сервера");
+                        ui.weak("Waiting for server events");
                     }
                     for line in &self.logs {
                         ui.monospace(line);
@@ -600,17 +600,16 @@ impl Manager {
         });
     }
     fn archive(&mut self, ui: &mut Ui) {
-        ui.heading("Резервная копия");
-        ui.label("Архив содержит ключи TLS и IPC, базу, настройки и файлы каналов.");
-        field(ui, "Файл .caberbak", &mut self.archive);
-        if self.page == Page::Archive && ui.button("Экспорт выбранного профиля").clicked()
-        {
+        ui.heading("Backup");
+        ui.label("The archive contains TLS and IPC keys, database, settings, and channel files.");
+        field(ui, ".caberbak file", &mut self.archive);
+        if self.page == Page::Archive && ui.button("Export selected profile").clicked() {
             let path = PathBuf::from(&self.archive);
             self.job(move |r| backup::export(&r, &path), |_, _| {});
         }
         ui.separator();
-        field(ui, "Новая папка для восстановления", &mut self.folder);
-        if primary(ui, "Восстановить в новую папку") {
+        field(ui, "New folder for restore", &mut self.folder);
+        if primary(ui, "Restore into new folder") {
             let (path, root) = (PathBuf::from(&self.archive), PathBuf::from(&self.folder));
             self.job(
                 move |_| {
@@ -658,10 +657,10 @@ impl Manager {
         ui.horizontal_wrapped(|ui| {
             for (p, label) in [
                 (Page::Live, "Live"),
-                (Page::Config, "Настройки"),
-                (Page::Keys, "Ключи"),
-                (Page::Network, "Сеть и запуск"),
-                (Page::Archive, "Архив"),
+                (Page::Config, "Settings"),
+                (Page::Keys, "Keys"),
+                (Page::Network, "Network & Startup"),
+                (Page::Archive, "Backup"),
             ] {
                 if ui.selectable_label(self.page == p, label).clicked() {
                     self.page = p;
@@ -696,8 +695,8 @@ impl Manager {
             Page::Live => self.live(ui),
             Page::Config => {
                 self.fields(ui, false);
-                ui.label("Смена UDP-порта требует перезапуска.");
-                if primary(ui, "Сохранить config.toml") {
+                ui.label("Changing the UDP port requires a restart.");
+                if primary(ui, "Save config.toml") {
                     let config = self.config.clone();
                     let change = if self.remove {
                         PasswordChange::Remove
@@ -719,7 +718,7 @@ impl Manager {
                         },
                     );
                 }
-                if ui.button("Загрузить с диска").clicked() {
+                if ui.button("Reload from disk").clicked() {
                     self.job(
                         |r| load_config(&r),
                         |m, c| {
@@ -730,8 +729,7 @@ impl Manager {
                     );
                 }
                 ui.separator();
-                if ui.button("Убрать из списка (оставить файлы)").clicked()
-                {
+                if ui.button("Remove from list (keep files)").clicked() {
                     self.job(
                         |r| {
                             forget(&r)?;
@@ -751,28 +749,28 @@ impl Manager {
                 }
             }
             Page::Keys => {
-                ui.heading("Одноразовый ключ привилегий");
+                ui.heading("One-Time Privilege Key");
                 for (id, name) in &self.groups {
                     ui.radio_value(&mut self.group, *id, format!("{name}  #{id}"));
                 }
                 ui.horizontal(|ui| {
-                    ui.label("ID группы");
+                    ui.label("Group ID");
                     ui.add(egui::DragValue::new(&mut self.group).range(1..=u32::MAX));
                 });
-                if primary(ui, "Выпустить ключ") {
+                if primary(ui, "Issue Key") {
                     let id = self.group;
                     self.job(move |r| issue(&r, id), |m, key| m.key = key);
                 }
                 if !self.key.is_empty() {
-                    ui.label("Последний выданный ключ");
+                    ui.label("Last issued key");
                     copy(ui, &self.key);
                 }
             }
             Page::Network => {
-                if primary(ui, "Проверить адреса и применить UPnP") {
+                if primary(ui, "Check addresses & apply UPnP") {
                     self.discover();
                 }
-                if ui.button("Удалить проброс").clicked() {
+                if ui.button("Remove port mapping").clicked() {
                     self.job(
                         |r| network::unmap(load_config(&r)?.settings.port),
                         |m, _| m.net = None,
@@ -780,15 +778,15 @@ impl Manager {
                 }
                 self.addresses(ui);
                 ui.separator();
-                ui.heading("Автозапуск");
+                ui.heading("Autostart");
                 ui.horizontal_wrapped(|ui| {
                     for (label, op) in [
                         (
-                            "Показать",
+                            "Show",
                             system::unit as fn(&std::path::Path) -> Result<String>,
                         ),
-                        ("Установить", system::install),
-                        ("Удалить", system::uninstall),
+                        ("Install", system::install),
+                        ("Uninstall", system::uninstall),
                     ] {
                         if ui.button(label).clicked() {
                             self.job(move |r| op(&r), |m, s| m.message = s);
@@ -797,9 +795,9 @@ impl Manager {
                 });
                 if ui
                     .button(if cfg!(windows) {
-                        "Добавить правило UDP (netsh)"
+                        "Add UDP rule (netsh)"
                     } else {
-                        "Команды ufw и firewalld"
+                        "ufw & firewalld commands"
                     })
                     .clicked()
                 {
@@ -834,7 +832,7 @@ impl Manager {
                     if self.busy {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Выполняется операция…");
+                            ui.label("Working…");
                         });
                     } else if !self.message.is_empty() {
                         ui.colored_label(
@@ -845,8 +843,7 @@ impl Manager {
                             },
                             &self.message,
                         );
-                        if self.message.contains('\n') && ui.button("Копировать вывод").clicked()
-                        {
+                        if self.message.contains('\n') && ui.button("Copy output").clicked() {
                             ctx.copy_text(self.message.clone());
                         }
                     }

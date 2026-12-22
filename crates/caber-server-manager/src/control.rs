@@ -38,7 +38,7 @@ fn registry(edit: impl FnOnce(&mut Vec<PathBuf>) -> Result<bool>) -> Result<Vec<
         .open(paths.config.join("manager.lock"))?;
     fs2::FileExt::lock_exclusive(&lock)?;
     let mut registry: Registry = match fs::read_to_string(&path) {
-        Ok(s) => toml::from_str(&s).context("Не удалось прочитать manager.toml")?,
+        Ok(s) => toml::from_str(&s).context("Failed to parse manager.toml")?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Registry::default(),
         Err(e) => return Err(e.into()),
     };
@@ -59,7 +59,7 @@ pub fn register(root: &Path) -> Result<()> {
     let path = root.canonicalize()?;
     storage::load_config(&path)?;
     for file in ["admin.key", "server.db", "key.der", "cert.der"] {
-        ensure!(path.join(file).is_file(), "Нет файла профиля: {file}");
+        ensure!(path.join(file).is_file(), "Missing profile file: {file}");
     }
     registry(|all| {
         if all.contains(&path) {
@@ -76,7 +76,7 @@ pub fn forget(root: &Path) -> Result<()> {
     registry(|all| {
         let before = all.len();
         all.retain(|p| p != &path);
-        ensure!(before != all.len(), "Профиль не найден");
+        ensure!(before != all.len(), "Profile not found");
         Ok(true)
     })?;
     Ok(())
@@ -88,11 +88,14 @@ pub fn create(
     preset: Preset,
     password: Option<&str>,
 ) -> Result<String> {
-    ensure!(config.settings.port != 0, "Задайте UDP-порт от 1 до 65535");
+    ensure!(
+        config.settings.port != 0,
+        "Specify a UDP port from 1 to 65535"
+    );
     let token = storage::init(root, config, preset, password)?;
     // Never lose the one-time token to a subsequent registry write failure.
     if let Err(e) = register(root) {
-        eprintln!("Профиль создан, добавьте папку вручную: {e:#}");
+        eprintln!("Profile created; add the folder manually: {e:#}");
     }
     Ok(token)
 }
@@ -105,7 +108,7 @@ pub fn server_exe() -> Result<PathBuf> {
     };
     ensure!(
         path.is_file(),
-        "Поместите caber-server рядом с менеджером или задайте CABER_SERVER_BIN: {}",
+        "Place caber-server next to the manager or set CABER_SERVER_BIN: {}",
         path.display()
     );
     Ok(path.canonicalize()?)
@@ -113,7 +116,7 @@ pub fn server_exe() -> Result<PathBuf> {
 
 pub fn request(root: &Path, command: Command) -> Result<Reply> {
     let address = fs::read_to_string(root.join("admin.addr"))
-        .context("Нет адреса IPC. Сервер запущен?")?
+        .context("Missing IPC address. Is the server running?")?
         .trim()
         .parse()?;
     let bytes = fs::read(root.join("admin.key"))?;
@@ -121,14 +124,14 @@ pub fn request(root: &Path, command: Command) -> Result<Reply> {
         bytes
             .as_slice()
             .try_into()
-            .context("Неверная длина admin.key")?,
+            .context("Invalid admin.key length")?,
     );
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let reply = rt.block_on(admin::request(address, &key, &command))?;
     if let Reply::Failed(reason) = reply {
-        bail!("Сервер отклонил команду: {reason:?}");
+        bail!("Server rejected command: {reason:?}");
     }
     Ok(reply)
 }
@@ -152,7 +155,7 @@ pub fn start(root: &Path) -> Result<()> {
     storage::load_config(&root)?;
     ensure!(
         offline(&root)?.is_some(),
-        "Сервер уже запущен или профиль занят"
+        "Server is already running or profile is in use"
     );
     let mut process = Process::new(server_exe()?);
     let log = OpenOptions::new()
@@ -176,14 +179,12 @@ pub fn start(root: &Path) -> Result<()> {
         use std::os::unix::process::CommandExt;
         process.process_group(0);
     }
-    let mut child = process
-        .spawn()
-        .context("Не удалось запустить caber-server")?;
+    let mut child = process.spawn().context("Failed to start caber-server")?;
     let start = Instant::now();
     loop {
         if let Some(code) = child.try_wait()? {
             bail!(
-                "Сервер завершился ({code}). Проверьте {}",
+                "Server exited ({code}). Check {}",
                 root.join("server.log").display()
             );
         }
@@ -198,7 +199,7 @@ pub fn start(root: &Path) -> Result<()> {
         if start.elapsed() > Duration::from_secs(12) {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("Сервер не подтвердил запуск. Проверьте server.log");
+            bail!("Server did not confirm startup. Check server.log");
         }
         thread::sleep(Duration::from_millis(60));
     }
@@ -207,13 +208,13 @@ pub fn start(root: &Path) -> Result<()> {
 pub fn stop(root: &Path) -> Result<()> {
     ensure!(
         matches!(request(root, Command::Shutdown)?, Reply::Ok),
-        "Неожиданный ответ на Shutdown"
+        "Unexpected reply to Shutdown"
     );
     let start = Instant::now();
     while offline(root)?.is_none() {
         ensure!(
             start.elapsed() < Duration::from_secs(15),
-            "Сервер всё ещё удерживает профиль"
+            "Server is still holding the profile lock"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -225,7 +226,7 @@ pub fn restart(root: &Path) -> Result<()> {
     let old_addr = fs::read_to_string(root.join("admin.addr"))?;
     ensure!(
         matches!(request(root, Command::Restart)?, Reply::Ok),
-        "Неожиданный ответ на Restart"
+        "Unexpected reply to Restart"
     );
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut changed = false;
@@ -239,13 +240,13 @@ pub fn restart(root: &Path) -> Result<()> {
         }
         ensure!(
             Instant::now() < deadline,
-            "Не удалось подтвердить перезапуск. Проверьте server.log"
+            "Failed to confirm restart. Check server.log"
         );
     }
 }
 
 pub fn configure(root: &Path, mut config: Config, change: PasswordChange) -> Result<()> {
-    ensure!(config.settings.port != 0, "Неверный UDP-порт");
+    ensure!(config.settings.port != 0, "Invalid UDP port");
     if let Some(_guard) = offline(root)? {
         config.password_hash = match change {
             PasswordChange::Keep => storage::load_config(root)?.password_hash,
@@ -259,7 +260,7 @@ pub fn configure(root: &Path, mut config: Config, change: PasswordChange) -> Res
                 request(root, Command::Configure(config.settings, change))?,
                 Reply::Ok
             ),
-            "Неожиданный ответ на Configure"
+            "Unexpected reply to Configure"
         );
         Ok(())
     }
@@ -274,7 +275,7 @@ pub fn issue(root: &Path, group: u32) -> Result<String> {
     } else {
         match request(root, Command::IssueKey(group))? {
             Reply::PrivilegeKey(key) => Ok(key),
-            _ => bail!("Сервер не вернул ключ"),
+            _ => bail!("Server did not return a key"),
         }
     }
 }

@@ -14,11 +14,11 @@ pub enum Action {
 }
 type Tx = UnboundedSender<Action>;
 const MENU: [(&str, Action); 5] = [
-    ("Показать Caber", Action::Restore),
-    ("Микрофон: вкл / выкл", Action::Mute),
-    ("Звук: вкл / выкл", Action::Deafen),
-    ("Следующий сервер", Action::Next),
-    ("Выйти", Action::Quit),
+    ("Show Caber", Action::Restore),
+    ("Toggle microphone", Action::Mute),
+    ("Toggle sound", Action::Deafen),
+    ("Next server", Action::Next),
+    ("Quit", Action::Quit),
 ];
 fn keys(tx: Tx, ptt: &str) -> Result<GlobalHotKeyManager> {
     let manager = GlobalHotKeyManager::new()?;
@@ -82,9 +82,9 @@ async fn portal(tx: &Tx, ptt: &str) -> Result<()> {
     let mut released = api.receive_deactivated().await?;
     let mut closed = session.receive_closed().await?;
     let wanted = [
-        NewShortcut::new("cb-ptt", "Caber: говорить").preferred_trigger(ptt),
-        NewShortcut::new("cb-mute", "Caber: микрофон").preferred_trigger("CTRL+SHIFT+m"),
-        NewShortcut::new("cb-deafen", "Caber: звук").preferred_trigger("CTRL+SHIFT+d"),
+        NewShortcut::new("cb-ptt", "Caber: push-to-talk").preferred_trigger(ptt),
+        NewShortcut::new("cb-mute", "Caber: mute microphone").preferred_trigger("CTRL+SHIFT+m"),
+        NewShortcut::new("cb-deafen", "Caber: deafen sound").preferred_trigger("CTRL+SHIFT+d"),
     ];
     let existing = api.list_shortcuts(&session).await?.response()?;
     if existing.shortcuts().is_empty() {
@@ -122,7 +122,7 @@ pub fn start(tx: Tx, ptt: String) {
                 std::future::pending::<()>().await;
                 drop(handle);
             }
-            Err(e) => eprintln!("Трей недоступен: {e}"),
+            Err(e) => eprintln!("Tray unavailable: {e}"),
         }
     });
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
@@ -190,7 +190,7 @@ pub fn start(tx: Tx, ptt: String) {
         }
         let keys = keys(tx.clone(), &ptt);
         if let Err(e) = &tray {
-            eprintln!("Трей: {e:#}");
+            eprintln!("Tray: {e:#}");
         }
         if let Err(e) = &keys {
             eprintln!("Hotkeys: {e:#}");

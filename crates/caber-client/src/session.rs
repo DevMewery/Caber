@@ -105,7 +105,7 @@ impl std::fmt::Display for CertificateMismatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Сверьте с владельцем сервера BLAKE3 cert.der: {}",
+            "Verify the cert.der BLAKE3 fingerprint with the server owner: {}",
             self.0
         )
     }
@@ -113,7 +113,7 @@ impl std::fmt::Display for CertificateMismatch {
 
 fn address(input: &str) -> Result<String> {
     let text = input.trim();
-    ensure!(!text.is_empty(), "Пустой адрес");
+    ensure!(!text.is_empty(), "Empty address");
     if let Ok(ip) = text.parse::<IpAddr>() {
         return Ok(SocketAddr::new(ip, DEFAULT_PORT).to_string());
     }
@@ -128,10 +128,10 @@ async fn dial(server: &Bookmark) -> Result<(Endpoint, Connection)> {
         blake3::Hash::from([0; 32])
     } else {
         blake3::Hash::from_hex(&server.fingerprint)
-            .map_err(|_| Refused("Неверный формат BLAKE3".into()))?
+            .map_err(|_| Refused("Invalid BLAKE3 format".into()))?
     };
     let addrs = tokio::net::lookup_host(address(&server.address)?).await?;
-    let mut last = anyhow::anyhow!("Нет IP для {}", server.address);
+    let mut last = anyhow::anyhow!("No IP address resolved for {}", server.address);
     for addr in addrs.take(6) {
         // Keep the same ring backend as Quinn and the server on Rust 1.85.
         #[allow(deprecated)]
@@ -182,7 +182,7 @@ async fn dial(server: &Bookmark) -> Result<(Endpoint, Connection)> {
                 if let Some(actual) = pin.seen.get() {
                     if *actual != expected {
                         return Err(anyhow::Error::new(Refused(
-                            "TLS: отпечаток не подтверждён".into(),
+                            "TLS: fingerprint not verified".into(),
                         ))
                         .context(CertificateMismatch(actual.to_string())));
                     }
@@ -190,7 +190,7 @@ async fn dial(server: &Bookmark) -> Result<(Endpoint, Connection)> {
                 }
                 last = e.into();
             }
-            Err(_) => last = anyhow::anyhow!("Таймаут подключения к {addr}"),
+            Err(_) => last = anyhow::anyhow!("Connection to {addr} timed out"),
         }
     }
     Err(last)
@@ -320,7 +320,7 @@ impl Session {
         send.set_priority(10)?;
         wire::write(&mut send, &C::Ping(0)).await?;
         let S::Challenge(nonce) = wire::read(&mut recv).await? else {
-            bail!("Ожидался Challenge")
+            bail!("Expected Challenge")
         };
         let mut exporter = [0; 32];
         conn.export_keying_material(&mut exporter, TLS_EXPORTER_LABEL, b"")
@@ -332,7 +332,7 @@ impl Session {
             password,
         };
         if !login.valid() {
-            return Err(Refused("Недопустимый ник или пароль".into()).into());
+            return Err(Refused("Invalid nickname or password".into()).into());
         }
         wire::write(&mut send, &login).await?;
         let mut state = match wire::read(&mut recv).await? {
@@ -348,8 +348,8 @@ impl Session {
                 slots,
                 ..Default::default()
             },
-            S::Rejected(f) => return Err(Refused(format!("Вход отклонён: {f:?}")).into()),
-            _ => bail!("Ожидался Welcome"),
+            S::Rejected(f) => return Err(Refused(format!("Login rejected: {f:?}")).into()),
+            _ => bail!("Expected Welcome"),
         };
         for n in 0..=2304 {
             match wire::read(&mut recv).await? {
@@ -359,12 +359,12 @@ impl Session {
                 {
                     state.update(&p)?
                 }
-                _ => bail!("Некорректный снимок сервера"),
+                _ => bail!("Invalid server snapshot"),
             }
         }
         ensure!(
             state.me().is_some_and(|m| m.uid == identity.uid()) && state.room().is_some(),
-            "Сессия отсутствует в снимке"
+            "Session missing from snapshot"
         );
         let (out, mut commands) = mpsc::channel::<C>(64);
         let (input, rx) = mpsc::channel::<S>(128);
@@ -402,9 +402,9 @@ impl Session {
     pub fn command(&mut self, packet: C) -> Result<()> {
         ensure!(
             packet.valid() && !matches!(packet, C::Login { .. } | C::Disconnect),
-            "Недопустимая команда"
+            "Invalid command"
         );
-        ensure!(self.pending.len() < 128, "Очередь команд заполнена");
+        ensure!(self.pending.len() < 128, "Command queue is full");
         let pending = match &packet {
             C::WhisperList { id, targets } => Pending::Whisper(*id, !targets.is_empty()),
             C::ListFiles(id) => {
@@ -413,14 +413,14 @@ impl Session {
                         .pending
                         .iter()
                         .any(|p| matches!(p,Pending::Files(n) if n==id)),
-                    "Обновление файлов уже выполняется"
+                    "File list refresh already in progress"
                 );
                 Pending::Files(*id)
             }
             C::ListBans => {
                 ensure!(
                     !self.pending.iter().any(|p| matches!(p, Pending::Bans)),
-                    "Обновление банов уже выполняется"
+                    "Ban list refresh already in progress"
                 );
                 Pending::Bans
             }
@@ -433,7 +433,7 @@ impl Session {
         let bans = matches!(packet, C::ListBans);
         self.out
             .try_send(packet)
-            .map_err(|_| anyhow::anyhow!("Очередь отправки недоступна"))?;
+            .map_err(|_| anyhow::anyhow!("Send queue unavailable"))?;
         if let Some(room) = reset {
             self.state.files.remove(&room);
         }
@@ -463,16 +463,16 @@ impl Session {
     pub fn transmit(&mut self, route: Route, payload: &[u8]) -> Result<()> {
         ensure!(
             (1..=self.mtu()).contains(&payload.len()),
-            "Неверный размер Opus"
+            "Invalid Opus frame size"
         );
-        let me = self.state.me().context("Нет своей сессии")?;
+        let me = self.state.me().context("Missing local session")?;
         ensure!(
             !me.status.muted && !me.status.deafened && !me.status.away,
-            "Передача отключена"
+            "Transmission is disabled"
         );
         match route {
-            Route::Channel(room) => ensure!(room == me.channel, "Другой канал"),
-            Route::Whisper(id) => ensure!(self.has_whisper(id), "Список шёпота не подтверждён"),
+            Route::Channel(room) => ensure!(room == me.channel, "Different channel"),
+            Route::Whisper(id) => ensure!(self.has_whisper(id), "Whisper list not confirmed"),
         }
         let mut bytes = vec![0; voice::HEADER_LEN + payload.len()];
         VoiceHeader {
@@ -503,7 +503,7 @@ impl Session {
         let reason = self.conn.close_reason();
         let retry = !matches!(&reason,Some(ConnectionError::ApplicationClosed(e)) if e.error_code.into_inner()!=0);
         Event::Closed {
-            reason: reason.map_or_else(|| "Поток управления закрыт".into(), |e| e.to_string()),
+            reason: reason.map_or_else(|| "Control stream closed".into(), |e| e.to_string()),
             retry,
         }
     }
@@ -516,12 +516,12 @@ impl Session {
                     match &p{
                         S::Disconnected(reason)=>return Ok(Event::Closed{reason:reason.clone(),retry:false}),
                         S::Accepted|S::Rejected(_)|S::Pong(_)=>{
-                            let pending=self.pending.pop_front().context("Ответ без команды")?;
+                            let pending=self.pending.pop_front().context("Response without matching command")?;
                             if let Pending::Whisper(id,enabled)=pending{
                                 if enabled&&matches!(p,S::Accepted){self.whispers.insert(id);}else{self.whispers.remove(&id);}
                             }
                         }
-                        S::Challenge(_)|S::Welcome{..}|S::SnapshotEnd=>bail!("Повторный вход в сессию"),
+                        S::Challenge(_)|S::Welcome{..}|S::SnapshotEnd=>bail!("Duplicate session login"),
                         _=>self.state.update(&p)?
                     }
                     return Ok(Event::Packet(p));

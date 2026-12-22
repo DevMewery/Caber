@@ -17,12 +17,12 @@ use caber_server::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
-#[command(about = "Управление сервером Caber", version)]
+#[command(about = "Manage Caber server", version)]
 struct Cli {
-    /// Открыть консольное меню или выполнить команду
+    /// Open interactive CLI menu or run a command
     #[arg(long, global = true)]
     cli: bool,
-    /// Каталог профиля сервера
+    /// Server profile directory
     #[arg(long, global = true, value_name = "PATH")]
     root: Option<PathBuf>,
     #[command(subcommand)]
@@ -39,22 +39,22 @@ enum Template {
 
 #[derive(Args, Default)]
 struct Settings {
-    /// Название сервера
+    /// Server name
     #[arg(long)]
     name: Option<String>,
-    /// Приветствие при входе
+    /// Welcome message on join
     #[arg(long)]
     welcome: Option<String>,
-    /// Порт сервера
+    /// Server port
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     port: Option<u16>,
-    /// Число мест (8–1024)
+    /// Slot count (8–1024)
     #[arg(long, value_parser = clap::value_parser!(u16).range(8..=1024))]
     slots: Option<u16>,
-    /// Прочитать пароль из первой строки стандартного ввода
+    /// Read password from the first line of stdin
     #[arg(long)]
     password_stdin: bool,
-    /// Включить проброс порта через UPnP
+    /// Enable UPnP port forwarding
     #[arg(long)]
     upnp: bool,
 }
@@ -80,10 +80,10 @@ impl Settings {
 
 #[derive(Args, Default)]
 struct Init {
-    /// Создать профиль без вопросов, используя значения по умолчанию
+    /// Create profile non-interactively using defaults
     #[arg(long)]
     yes: bool,
-    /// Шаблон каналов (по умолчанию clan)
+    /// Channel preset (default: clan)
     #[arg(long, value_enum)]
     preset: Option<Template>,
     #[command(flatten)]
@@ -92,79 +92,79 @@ struct Init {
 
 #[derive(Args)]
 struct Target {
-    /// Номер сессии из status
+    /// Session ID from status
     session: SessionId,
-    /// Причина действия
+    /// Reason for the action
     #[arg(long, default_value = "")]
     reason: String,
 }
 
 #[derive(Subcommand)]
 enum Action {
-    /// Создать профиль и получить первый ключ администратора
+    /// Create a profile and issue the first admin key
     Init(Init),
-    /// Запустить сервер
+    /// Start the server
     Start,
-    /// Остановить сервер
+    /// Stop the server
     Stop,
-    /// Перезапустить сервер
+    /// Restart the server
     Restart,
-    /// Показать статистику и активные сессии
+    /// Show statistics and active sessions
     Status,
-    /// Показать журнал сервера
+    /// Show server logs
     Logs {
-        /// Выводить новые записи до нажатия Ctrl+C
+        /// Stream new log entries until Ctrl+C
         #[arg(short, long)]
         follow: bool,
     },
-    /// Отключить пользователя
+    /// Kick a user
     Kick(Target),
-    /// Заблокировать пользователя бессрочно по UID
+    /// Permanently ban a user by UID
     Ban(Target),
-    /// Назначить пользователя администратором
+    /// Grant server admin to a user
     GrantAdmin { session: SessionId },
-    /// Выпустить одноразовый ключ группы
+    /// Issue a one-time group privilege key
     Key {
-        /// Номер группы (по умолчанию администраторы)
+        /// Group ID (default: admins)
         #[arg(long, default_value_t = ADMIN)]
         group: u32,
     },
-    /// Изменить только указанные настройки
+    /// Update only the specified settings
     Configure {
         #[command(flatten)]
         settings: Settings,
-        /// Снять пароль сервера
+        /// Remove the server password
         #[arg(long, conflicts_with = "password_stdin")]
         remove_password: bool,
-        /// Отключить автоматический проброс порта
+        /// Disable automatic port forwarding
         #[arg(long, conflicts_with = "upnp")]
         no_upnp: bool,
     },
-    /// Сохранить резервную копию
+    /// Export a backup archive
     Export { archive: PathBuf },
-    /// Восстановить архив в каталог --root и добавить профиль
+    /// Restore an archive into --root and register the profile
     Import { archive: PathBuf },
-    /// Показать зарегистрированные профили
+    /// List registered profiles
     Profiles,
-    /// Добавить существующий профиль из --root
+    /// Register an existing profile at --root
     Add,
-    /// Убрать профиль из списка, сохранив файлы
+    /// Remove a profile from the list without deleting files
     Remove,
-    /// Установить службу
+    /// Install the system service
     Install,
-    /// Удалить службу
+    /// Uninstall the system service
     Uninstall,
-    /// Вывести описание службы
+    /// Print the service unit definition
     Unit,
-    /// Показать инструкции для межсетевого экрана
+    /// Show firewall instructions
     Firewall,
-    /// Проверить сетевые адреса
+    /// Check network addresses
     Network {
-        /// Запросить проброс порта через UPnP
+        /// Request UPnP port forwarding
         #[arg(long, alias = "upnp")]
         map: bool,
     },
-    /// Удалить проброс порта UPnP
+    /// Remove UPnP port forwarding
     Unmap,
 }
 
@@ -191,29 +191,32 @@ fn input(prompt: &str) -> Result<Option<String>> {
 }
 
 fn ask(prompt: &str) -> Result<String> {
-    input(prompt)?.context("Ввод прерван")
+    input(prompt)?.context("Input interrupted")
 }
 
 fn password() -> Result<String> {
     let value = if io::stdin().is_terminal() {
-        rpassword::prompt_password("Пароль: ")?
+        rpassword::prompt_password("Password: ")?
     } else {
         ask("")?
     };
-    ensure!((1..=256).contains(&value.len()), "Пароль: от 1 до 256 байт");
+    ensure!(
+        (1..=256).contains(&value.len()),
+        "Password must be 1 to 256 bytes"
+    );
     Ok(value)
 }
 
 fn menu(mut root: PathBuf) -> Result<()> {
     loop {
         eprintln!(
-            "\nПрофиль: {}\n\
-             1 Создать    2 Запустить    3 Остановить    4 Перезапустить\n\
-             5 Статус     6 Журнал       7 Профили       8 Сменить каталог\n\
-             9 Сеть       0 Выход        help Список команд",
+            "\nProfile: {}\n\
+             1 Create     2 Start        3 Stop          4 Restart\n\
+             5 Status     6 Logs         7 Profiles      8 Change directory\n\
+             9 Network    0 Exit         help Command list",
             root.display()
         );
-        let Some(line) = input("Номер или команда: ")? else {
+        let Some(line) = input("Number or command: ")? else {
             return Ok(());
         };
         let action = match line.trim() {
@@ -227,7 +230,7 @@ fn menu(mut root: PathBuf) -> Result<()> {
             "6" => Action::Logs { follow: false },
             "7" => Action::Profiles,
             "8" => {
-                let path = ask("Каталог профиля: ")?;
+                let path = ask("Profile directory: ")?;
                 if !path.is_empty() {
                     root = path.into();
                 }
@@ -253,7 +256,7 @@ fn menu(mut root: PathBuf) -> Result<()> {
             }
         };
         if let Err(error) = execute(&root, action) {
-            eprintln!("Ошибка: {error:#}");
+            eprintln!("Error: {error:#}");
         }
     }
 }
@@ -269,7 +272,7 @@ fn number(label: &str, default: u16, min: u16, max: u16) -> Result<u16> {
                 return Ok(n);
             }
         }
-        eprintln!("Введите число от {min} до {max}.");
+        eprintln!("Enter a number from {min} to {max}.");
     }
 }
 
@@ -277,22 +280,22 @@ fn wizard(init: &mut Init, defaults: &Config) -> Result<()> {
     let s = &mut init.settings;
     let d = &defaults.settings;
     if s.name.is_none() {
-        let name = ask(&format!("Название [{}]: ", d.name))?;
+        let name = ask(&format!("Name [{}]: ", d.name))?;
         if !name.is_empty() {
             s.name = Some(name);
         }
     }
     if s.welcome.is_none() {
-        s.welcome = Some(ask("Приветствие [пусто]: ")?);
+        s.welcome = Some(ask("Welcome [empty]: ")?);
     }
     if s.port.is_none() {
-        s.port = Some(number("Порт", d.port, 1, u16::MAX)?);
+        s.port = Some(number("Port", d.port, 1, u16::MAX)?);
     }
     if s.slots.is_none() {
-        s.slots = Some(number("Число мест", d.slots, 8, 1024)?);
+        s.slots = Some(number("Slots", d.slots, 8, 1024)?);
     }
     while init.preset.is_none() {
-        let line = ask("Шаблон: clan, friends, esports, empty [clan]: ")?;
+        let line = ask("Preset: clan, friends, esports, empty [clan]: ")?;
         if line.is_empty() {
             break;
         }
@@ -300,17 +303,17 @@ fn wizard(init: &mut Init, defaults: &Config) -> Result<()> {
     }
     if !s.upnp {
         loop {
-            match ask("Пробросить порт через UPnP? [д/Н]: ")?
+            match ask("Forward port via UPnP? [y/N]: ")?
                 .trim()
                 .to_lowercase()
                 .as_str()
             {
-                "д" | "да" | "y" | "yes" => {
+                "y" | "yes" => {
                     s.upnp = true;
                     break;
                 }
-                "" | "н" | "нет" | "n" | "no" => break,
-                _ => eprintln!("Введите «да» или «нет»."),
+                "" | "n" | "no" => break,
+                _ => eprintln!("Enter \"yes\" or \"no\"."),
             }
         }
     }
@@ -321,10 +324,10 @@ fn initialize(root: &Path, mut init: Init) -> Result<()> {
     let mut config = Config::default();
     let mut secret = init.settings.password_stdin.then(password).transpose()?;
     if !init.yes {
-        eprintln!("Создание профиля: {}", root.display());
+        eprintln!("Creating profile: {}", root.display());
         wizard(&mut init, &config)?;
         if secret.is_none() {
-            let prompt = "Пароль сервера (Enter — без пароля): ";
+            let prompt = "Server password (Enter for none): ";
             let value = if io::stdin().is_terminal() {
                 rpassword::prompt_password(prompt)?
             } else {
@@ -345,7 +348,7 @@ fn initialize(root: &Path, mut init: Init) -> Result<()> {
     let port = config.settings.port;
     let upnp = config.settings.upnp;
     let key = crate::create(root, config, preset, secret.as_deref())?;
-    eprintln!("Профиль создан. Сохраните первый ключ администратора:");
+    eprintln!("Profile created. Save the initial admin key:");
     println!("{key}");
     io::stdout().flush()?;
     if upnp {
@@ -357,23 +360,19 @@ fn initialize(root: &Path, mut init: Init) -> Result<()> {
 fn network(port: u16, map: bool) {
     let info = crate::network::discover(port, map);
     if let Some(ip) = info.lan {
-        eprintln!("Локальный адрес: {ip}:{port}");
+        eprintln!("LAN address: {ip}:{port}");
     }
     if let Some(ip) = info.wan {
-        eprintln!("Внешний адрес: {ip}:{port}");
+        eprintln!("WAN address: {ip}:{port}");
     }
     if map {
         eprintln!(
-            "Проброс UPnP: {}",
-            if info.mapped {
-                "готов"
-            } else {
-                "не выполнен"
-            }
+            "UPnP forwarding: {}",
+            if info.mapped { "active" } else { "not mapped" }
         );
     }
     if let Some(address) = info.address(port) {
-        eprintln!("Адрес подключения: {address}");
+        eprintln!("Connect address: {address}");
     }
     for note in info.notes {
         eprintln!("{note}");
@@ -383,7 +382,7 @@ fn network(port: u16, map: bool) {
 fn status(root: &Path) -> Result<Stats> {
     match crate::request(root, Command::Status)? {
         Reply::Status(stats) => Ok(stats),
-        _ => bail!("Сервер не вернул статистику"),
+        _ => bail!("Server did not return status"),
     }
 }
 
@@ -396,12 +395,12 @@ fn moderate(
         .online
         .into_iter()
         .find(|m| m.session == session)
-        .with_context(|| format!("Нет активной сессии {session}"))?;
+        .with_context(|| format!("No active session {session}"))?;
     ensure!(
         matches!(crate::request(root, command(member))?, Reply::Ok),
-        "Действие не подтверждено"
+        "Action was not confirmed"
     );
-    eprintln!("Готово.");
+    eprintln!("Done.");
     Ok(())
 }
 
@@ -409,7 +408,7 @@ fn logs(root: &Path, follow: bool) -> Result<()> {
     let mut after = 0;
     loop {
         let Reply::Logs { cursor, lines } = crate::request(root, Command::Logs { after })? else {
-            bail!("Сервер не вернул журнал");
+            bail!("Server did not return logs");
         };
         let full = lines.len() == 512;
         for line in lines {
@@ -435,7 +434,7 @@ fn execute(root: &Path, action: Action) -> Result<()> {
             } else {
                 crate::start(root)?;
             }
-            eprintln!("Сервер запущен.");
+            eprintln!("Server started.");
             let s = load_config(root)?.settings;
             if s.upnp {
                 network(s.port, true);
@@ -443,22 +442,19 @@ fn execute(root: &Path, action: Action) -> Result<()> {
         }
         Action::Stop => {
             crate::stop(root)?;
-            eprintln!("Сервер остановлен.");
+            eprintln!("Server stopped.");
         }
         Action::Status => {
             let stats = status(root)?;
             println!(
-                "Время работы: {} с, память: {} байт, CPU: {} мЯ",
+                "Uptime: {} s, RAM: {} bytes, CPU: {} mCores",
                 stats.uptime_s, stats.rss_bytes, stats.cpu_millicores
             );
-            println!(
-                "Принято: {} байт, отправлено: {} байт",
-                stats.rx_bytes, stats.tx_bytes
-            );
-            println!("В сети: {}", stats.online.len());
+            println!("RX: {} bytes, TX: {} bytes", stats.rx_bytes, stats.tx_bytes);
+            println!("Online: {}", stats.online.len());
             for m in stats.online {
                 println!(
-                    "Сессия {}: {} (канал {}, группы {:?})",
+                    "Session {}: {} (channel {}, groups {:?})",
                     m.session, m.nick, m.channel, m.groups
                 );
             }
@@ -496,9 +492,9 @@ fn execute(root: &Path, action: Action) -> Result<()> {
             }
             let changed_port = old_port != config.settings.port;
             crate::configure(root, config, change)?;
-            eprintln!("Настройки сохранены.");
+            eprintln!("Settings saved.");
             if changed_port {
-                eprintln!("Перезапустите сервер для смены порта.");
+                eprintln!("Restart the server for the port change to take effect.");
             }
         }
         Action::Export { archive } => crate::backup::export(root, &archive)?,

@@ -1,38 +1,40 @@
-# Caber — менеджер серверов
+# Caber — Server Manager
 
-Распакуйте сборку в постоянную папку. `caber-server-manager` ищет рядом
-`caber-server` (на Windows оба файла с расширением `.exe`). Другой путь
-к серверу можно задать переменной `CABER_SERVER_BIN`.
+Extract the release into a permanent folder. `caber-server-manager` looks for
+`caber-server` in the same directory (both with `.exe` on Windows). You can
+override the server binary path with the `CABER_SERVER_BIN` environment variable.
 
-## Рабочий стол
+## Desktop
 
-Откройте менеджер без аргументов. В мастере укажите новую или пустую
-папку, название, приветствие, UDP-порт, число мест и при необходимости
-пароль. Шаблоны добавляют постоянные каналы, разделители `[cspacer]` и
-профили Opus: голос 64 кбит/с, Music 128 кбит/с. Пустой сервер содержит Lobby.
+Launch the manager without arguments. In the wizard, specify a new or empty
+folder, server name, welcome message, UDP port, slot count, and an optional
+password. Presets add permanent channels, `[cspacer]` dividers, and Opus
+profiles: Voice at 64 kbps and Music at 128 kbps. An empty server contains only
+Lobby.
 
-Сохраните первый одноразовый ключ ServerAdmin. После закрытия окна
-восстановить его текст нельзя. На вкладке «Ключи» можно выпустить новый
-для любой существующей группы. Ключ администратора не нужен друзьям для
-обычного входа. Для них скопируйте адрес и отдельно сообщите пароль, если он задан.
+Save the initial one-time ServerAdmin key. Once you close the dialog, its text
+cannot be recovered. You can issue new keys for any existing group on the **Keys**
+tab. Regular users do not need an admin key to connect—share the server address
+with them and send the password separately if one is set.
 
-Каждый профиль — отдельная папка. Для одновременного запуска задайте разные
-UDP-порты. Закрытие менеджера оставляет процессы запущенными. Start ждёт
-ответа авторизованного IPC; Stop запрашивает штатное завершение; Restart
-дожидается нового адреса IPC. Ошибки старта ищите в `server.log` профиля.
-Live показывает до 512 последних строк, память процесса, CPU (100% на ядро),
-трафик и участников. Ban UID бессрочный. Grant Server Admin действует сразу.
+Each profile lives in its own folder. To run multiple profiles simultaneously,
+assign distinct UDP ports. Closing the manager leaves running servers active.
+**Start** waits for an authenticated IPC response; **Stop** requests a graceful
+shutdown; **Restart** waits for the new IPC address. Check `server.log` inside
+the profile folder for startup errors. **Live** shows up to the last 512 log
+lines, process memory, CPU usage (100% per core), traffic, and connected users.
+UID bans are permanent. **Grant Server Admin** takes effect immediately.
 
-В «Настройках» можно сохранить название, приветствие, слоты, порт, UPnP
-и пароль. Пустой пароль при редактировании сохраняет прежний; для удаления
-выберите «Снять пароль». После смены порта нажмите Restart. Для ручной
-правки `bind`, `admin_port` и `quota_bytes` остановите сервер, измените
-`config.toml` и загрузите настройки с диска.
+In **Settings**, you can update the name, welcome message, slots, port, UPnP,
+and password. Leaving the password blank preserves the existing one; select
+**Remove Password** to clear it. Click **Restart** after changing the port. To
+manually edit `bind`, `admin_port`, or `quota_bytes`, stop the server, edit
+`config.toml`, and reload settings from disk.
 
 ## SSH / CLI
 
-Без подкоманды `--cli` открывает текстовое меню. В Linux-сборке для VPS
-меню доступно также без аргументов. Пример для Bash:
+Passing `--cli` without a subcommand opens a text menu. In the Linux VPS build,
+the menu also opens when launched without arguments. Bash example:
 
 ```bash
 M=./caber-server-manager
@@ -45,79 +47,80 @@ ROOT="$HOME/servers/clan"
 "$M" --cli logs --root "$ROOT" --follow
 ```
 
-Для создания без вопросов: `init --yes --preset friends --name Friends
---port 9987 --slots 32`. Другие пресеты: `clan`, `esports`, `empty`. Для
-передачи пароля одной строкой используйте `--password-stdin`. Без UPnP
-первый ключ выводится отдельной строкой в stdout. Не записывайте его в общие логи.
+For non-interactive creation: `init --yes --preset friends --name Friends
+--port 9987 --slots 32`. Other presets: `clan`, `esports`, `empty`. Pass a
+password on a single line with `--password-stdin`. Without UPnP, the first
+privilege key is printed on its own line to stdout—avoid writing it to shared logs.
 
-Дополнительные команды после `--cli --root "$ROOT"`:
+Additional commands after `--cli --root "$ROOT"`:
 
-| Команда | Действие |
+| Command | Action |
 |---|---|
-| `profiles`, `add`, `remove` | Список, регистрация, исключение из списка без удаления данных |
-| `key --group 2` | Новый ключ ServerAdmin; для других групп замените ID |
-| `kick 7 --reason "Спам"`, `ban 7`, `grant-admin 7` | Номер сессии из `status` |
-| `network`, `network --map`, `unmap` | Проверка адресов, создание и удаление UDP-проброса |
-| `unit`, `install`, `uninstall` | Просмотр, включение и отключение автозапуска |
-| `firewall` | Команды для Linux или добавление правила Windows |
-| `stop` | Штатное завершение |
+| `profiles`, `add`, `remove` | List, register, or unregister profiles without deleting data |
+| `key --group 2` | Generate a new ServerAdmin key; change the ID for other groups |
+| `kick 7 --reason "Spam"`, `ban 7`, `grant-admin 7` | Session ID from `status` |
+| `network`, `network --map`, `unmap` | Check addresses, create or remove UPnP UDP port mapping |
+| `unit`, `install`, `uninstall` | View, enable, or disable autostart |
+| `firewall` | Print Linux firewall commands or add a Windows firewall rule |
+| `stop` | Graceful shutdown |
 
-Без `--root` используется `servers/default` в каталоге данных Caber.
-Список папок — `manager.toml` в каталоге конфигурации. На Linux это
-`$XDG_DATA_HOME/caber` и `$XDG_CONFIG_HOME/caber` (обычно
-`~/.local/share/caber` и `~/.config/caber`); на Windows —
-`%APPDATA%\Caber`.
+Without `--root`, `servers/default` inside the Caber data directory is used.
+The profile list is stored in `manager.toml` in the configuration directory. On
+Linux, these are `$XDG_DATA_HOME/caber` and `$XDG_CONFIG_HOME/caber` (typically
+`~/.local/share/caber` and `~/.config/caber`); on Windows, `%APPDATA%\Caber`.
 
-## Сеть и автозапуск
+## Networking and Autostart
 
-Менеджер определяет IPv4 через маршрут LAN, UPnP IGD и, если внешний адрес
-не получен, STUN `stun.cloudflare.com:3478`. При отсутствии WAN используется
-LAN. Публичный адрес не гарантирует доступность сервера из интернета:
-при CGNAT может понадобиться публичный IP у провайдера.
+The manager discovers IPv4 addresses via the LAN route, UPnP IGD, and—if no
+external address is returned—STUN (`stun.cloudflare.com:3478`). If no WAN address
+is available, it falls back to LAN. Having a public address does not guarantee
+reachability from the internet: behind CGNAT you may need a public IP from your ISP.
 
-UPnP включается явно. Менеджер проверяет существующую запись маршрутизатора
-перед изменением. Проброс бессрочный: перед сменой порта удалите старый
-через `unmap`. При ручном пробросе направьте входящий UDP на LAN-адрес
-сервера и его порт. Локальный TCP-порт Admin IPC открывать не нужно.
+UPnP must be enabled explicitly. The manager checks for an existing router
+mapping before modifying it. Mappings are permanent: remove the old mapping with
+`unmap` before changing ports. For manual port forwarding, forward inbound UDP to
+the server's LAN address and port. Do not expose the local Admin IPC TCP port.
 
-На Linux `install` устанавливает и включает пользовательский systemd unit
-для следующих входов. Для немедленного запуска используйте `systemctl --user
-start ИМЯ.service` с именем из вывода установки. На VPS для старта без
-входа пользователя может потребоваться `loginctl enable-linger "$USER"`.
-Unit запускает сервер напрямую; при таком запуске настройте постоянный
-проброс заранее. Команда `firewall` выводит варианты для ufw и firewalld;
-выполните только подходящий для своей системы.
+On Linux, `install` writes and enables a user systemd unit for future logins. To
+start it immediately, run `systemctl --user start NAME.service` using the unit
+name printed during installation. On a VPS, `loginctl enable-linger "$USER"` may
+be needed so the service starts without an active login session. The unit runs
+the server directly, so configure permanent port forwarding in advance. The
+`firewall` command prints commands for both `ufw` and `firewalld`; run only the
+one matching your system.
 
-На Windows автозапуск регистрируется в `HKCU\Software\Microsoft\Windows\
-CurrentVersion\Run`. Для `firewall` нужны права администратора: вызывается
-`netsh advfirewall`. Перед переносом бинарников или папки профиля отключите
-автозапуск и включите его заново после переноса.
+On Windows, autostart is registered under `HKCU\Software\Microsoft\Windows\
+CurrentVersion\Run`. The `firewall` command requires administrator privileges and
+invokes `netsh advfirewall`. Before moving binaries or a profile directory,
+disable autostart and re-enable it afterward.
 
-## Резервные копии
+## Backups
 
 ```bash
 "$M" --cli export --root "$ROOT" "$HOME/clan.caberbak"
 "$M" --cli import --root "$HOME/servers/restored" "$HOME/clan.caberbak"
 ```
 
-Укажите новый файл и новую папку внутри существующих родительских папок.
-Работающий сервер делает согласованный снимок через IPC; для остановленного
-используется эксклюзивная блокировка и SQLite Backup. В архив входят база
-с иконками групп, файлы каналов, конфигурация, сертификат и секретные ключи.
-Архив не зашифрован. Храните его как приватный ключ и восстанавливайте
-только из доверенного источника. Проверка структуры, TLS и контрольных сумм
-не удостоверяет автора архива. Лимиты: 4096 файлов каналов, 64 ГиБ суммарно,
-256 МиБ на базу. Импорт проверяет содержимое во временной папке и публикует
-результат без перезаписи. Копия наследует ключи и порт оригинала.
+Specify a new output file and a new destination directory inside existing parent
+directories. A running server creates a consistent snapshot over IPC; for a
+stopped server, an exclusive lock and SQLite Backup are used. The archive
+includes the database with group icons, channel files, configuration,
+certificate, and private keys. Backups are unencrypted—protect them like private
+keys and restore only from trusted sources. Structure, TLS, and checksum
+validation do not authenticate the archive's author. Limits: 4096 channel files,
+64 GiB total, 256 MiB for the database. Import validates contents in a temporary
+folder and publishes the result without overwriting existing files. The restored
+copy inherits the original's keys and port.
 
-## Сборка из корня workspace
+## Building from the Workspace Root
 
 ```bash
 cargo build --locked --release -p caber-server -p caber-server-manager
 cargo build --locked --release --no-default-features -p caber-server-manager --target-dir target/vps
 ```
 
-Для второй команды скопируйте `caber-server` из `target/release` рядом
-с `target/vps/release/caber-server-manager`. Графическая сборка использует
-egui и буфер окна (либо eframe/OpenGL при `CABER_RENDERER=gl`), поддерживает X11 и Wayland. На VPS графические
-библиотеки менеджеру без default features не требуются.
+For the second command, copy `caber-server` from `target/release` next to
+`target/vps/release/caber-server-manager`. The desktop build uses egui with a
+window buffer (or eframe/OpenGL with `CABER_RENDERER=gl`) and supports X11 and
+Wayland. On a VPS, the manager built without default features requires no
+graphics libraries.

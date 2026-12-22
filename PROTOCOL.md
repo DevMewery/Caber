@@ -1,7 +1,7 @@
-# Caber — протокол v1
+# Caber — Protocol v1
 
-Workspace подключает крейты из `crates/*`. В фазе 1 реализована библиотека
-`caber-proto`, без сетевого рантайма и зависимостей от графики.
+The workspace includes crates under `crates/*`. Phase 1 implements the
+`caber-proto` library with no network runtime or graphics dependencies.
 
 ```sh
 cargo build --workspace --release --locked
@@ -12,77 +12,79 @@ cargo fmt --all --check
 
 ## QUIC, UDP 9987
 
-Поток управления двунаправленный. Сначала читаются 8 байт: ASCII `CB`,
-версия `01`, семейство (1 клиент, 2 сервер, 3 передача файлов),
-длина тела `u32` big-endian. `codec::frame_size::<T>` проверяет префикс
-до выделения памяти и возвращает **полный** размер. Тело — postcard
-(до 64 КиБ для управления, до 512 байт для метаданных передачи).
-`decode` принимает ровно один кадр, `take` оставляет остаток.
-Порядок полей и индексы вариантов enum фиксированы; несовместимые изменения
-требуют новой версии. Тесты `tests/wire.rs` фиксируют контрольные байты.
+The control stream is bidirectional. First, 8 bytes are read: ASCII `CB`,
+version `01`, family (`1` client, `2` server, `3` file transfer), and a `u32`
+big-endian body length. `codec::frame_size::<T>` validates the prefix before
+allocating and returns the **total** frame size. The body is postcard-encoded
+(up to 64 KiB for control frames, up to 512 bytes for transfer metadata).
+`decode` consumes exactly one frame; `take` leaves any trailing bytes.
+Field order and enum variant indices are fixed; breaking changes require a new
+protocol version. Tests in `tests/wire.rs` pin the wire bytes.
 
-Клиент открывает первый двунаправленный поток и передаёт `Ping(0)`:
-QUIC не показывает поток принимающей стороне до отправки первых данных.
-Вместо Pong сервер отправляет `Challenge` с одноразовыми 32 случайными байтами.
-После проверки сертификата обе стороны получают 32 байта TLS exporter
-с `identity::TLS_EXPORTER_LABEL` и пустым контекстом. Клиент подписывает
-challenge с локальным exporter, сервер вызывает `LoginProof::verify`
-со своими значениями и использует возвращённый UID. Вход и команды
-изменения состояния нельзя обрабатывать в 0-RTT. Пароли передаются
-только внутри проверенного TLS. Файл `.caberid` содержит незашифрованный
-секретный ключ; Unix требует закрытого доступа, Windows наследует ACL каталога.
+The client opens the first bidirectional stream and sends `Ping(0)`: QUIC does
+not expose a stream to the peer until initial data is sent. Instead of `Pong`,
+the server replies with `Challenge` containing 32 random one-time bytes. After
+verifying the certificate, both sides derive 32 bytes from the TLS exporter using
+`identity::TLS_EXPORTER_LABEL` and an empty context. The client signs the
+challenge with its local exporter; the server calls `LoginProof::verify` with its
+own values and adopts the returned UID. Login and state-mutating commands must
+never be processed in 0-RTT. Passwords are sent only inside verified TLS. The
+`.caberid` file stores an unencrypted private key; Unix requires owner-only
+permissions, while Windows inherits the directory ACL.
 
-После `Welcome` сервер передаёт `ChannelUpdated`, `GroupUpdated`,
-доступные по Subscribe записи `MemberUpdated` и `SnapshotEnd`.
-Изменения идут теми же событиями. Команды обрабатываются по порядку,
-`Accepted`/`Rejected` соответствуют очереди команд; `Ping` получает `Pong`.
-Порог действия — максимум Needed Power цели и канала. Отсутствие права
-означает запрет. Группы канала учитываются только в своём канале.
-Проверять надо сохранённые на сервере права, а не предлагаемые изменения.
+After `Welcome`, the server sends `ChannelUpdated`, `GroupUpdated`,
+Subscribe-visible `MemberUpdated` entries, and `SnapshotEnd`. Subsequent changes
+use the same events. Commands are processed in order, with `Accepted`/`Rejected`
+matching the command queue; `Ping` receives `Pong`. The required threshold for an
+action is the maximum of the target's and channel's Needed Power. Missing a
+permission denies the action. Channel groups apply only within their own channel.
+Permissions must be checked against server-stored state, never against proposed
+changes.
 
-Файл передаётся по отдельному двунаправленному потоку низкого приоритета:
-`Upload`/`Download` → `Ready` либо `Rejected` → ровно `size` сырых байт
-от отправителя → `Complete` либо `Rejected` от получателя после проверки BLAKE3.
-Сервер проверяет квоту и права до `Ready`. Имя служит для отображения;
-путь хранения строится по серверному ID.
+Each file transfer uses a separate low-priority bidirectional stream:
+`Upload`/`Download` → `Ready` or `Rejected` → exactly `size` raw bytes from the
+sender → `Complete` or `Rejected` from the receiver after BLAKE3 verification.
+The server checks quota and permissions before sending `Ready`. The filename is
+for display only; storage paths are derived from the server-assigned ID.
 
-## Голос
+## Voice
 
-Одна QUIC DATAGRAM содержит заголовок и один пакет Opus 20 мс.
-Многобайтные поля заголовка — big-endian.
+Each QUIC DATAGRAM carries a header and a single 20 ms Opus packet.
+Multi-byte header fields are big-endian.
 
-| Смещение | Размер | Поле |
+| Offset | Size | Field |
 |---:|---:|---|
 | 0 | 2 | `CB` |
 | 2 | 1 | `01` |
-| 3 | 1 | 0 — канал, 1 — список шёпота |
-| 4 | 4 | ID сессии отправителя |
-| 8 | 4 | порядковый номер, с переполнением |
-| 12 | 4 | ID канала или списка отправителя |
-| 16 | 1–1275 | Opus |
+| 3 | 1 | `0` — channel, `1` — whisper list |
+| 4 | 4 | Sender session ID |
+| 8 | 4 | Sequence number (wrapping) |
+| 12 | 4 | Sender channel or whisper list ID |
+| 16 | 1–1275 | Opus payload |
 
-`voice::parse_from` сверяет сессию и возвращает заимствованный срез.
-Сервер отдельно проверяет членство, Talk Power и получателей шёпота.
-Список предварительно задаётся `WhisperList`; пустой список удаляет маршрут.
-Лимит кодера — минимум из 1275 и доступного размера QUIC DATAGRAM минус 16.
-510 кбит/с требуют места под 1291 байт прикладных данных; если путь этого
-не позволяет, битрейт нужно снизить. При отсутствии места передачу отключают.
+`voice::parse_from` validates the session ID and returns a borrowed slice.
+The server separately verifies membership, Talk Power, and whisper recipients.
+Whisper lists are configured ahead of time via `WhisperList`; an empty list
+removes the route. The encoder payload limit is `min(1275, max_datagram_size - 16)`.
+510 kbps requires room for 1291 bytes of application data; if the path MTU does
+not allow it, the bitrate must be lowered. If no datagram space is available,
+transmission is disabled.
 
-## Локальный Admin IPC
+## Local Admin IPC
 
-Один профиль — один независимый 32-байтный ключ `AdminKey::generate_secret`.
-Хранить с доступом только владельцу. Локальный сокет либо loopback,
-один обмен на соединение с таймаутом:
+Each profile has an independent 32-byte key (`AdminKey::generate_secret`),
+stored with owner-only permissions. Over a local socket or loopback, one exchange
+per connection with a timeout:
 
-1. Сервер создаёт `Challenge::fresh`, передаёт 32 байта `bytes()`.
-2. Менеджер вызывает `AdminKey::request` и сохраняет `Pending`.
-3. Сервер проверяет `Challenge::accept`, выполняет команду, вызывает
-   `Responder::respond`. Менеджер проверяет `Pending::finish`.
+1. The server generates `Challenge::fresh` and sends the 32 `bytes()`.
+2. The manager calls `AdminKey::request` and keeps the resulting `Pending`.
+3. The server validates `Challenge::accept`, executes the command, and calls
+   `Responder::respond`. The manager verifies `Pending::finish`.
 
-Обе стороны сначала читают 4 байта полного размера big-endian,
-проверяют `envelope_size::<Command>` или `envelope_size::<Reply>`,
-затем дочитывают оставшиеся байты. За длиной идут 24 байта nonce,
-шифротекст XChaCha20-Poly1305 и 16 байт тега. Внутренний кадр — `CB`
-семейства 4 или 5. AAD запроса — challenge, ответа — nonce запроса.
-Незашифрованные `Command` и `Reply` на сокете не принимаются.
-Запуск остановленного процесса выполняет менеджер локально.
+Both sides first read a 4-byte big-endian total length, validate it with
+`envelope_size::<Command>` or `envelope_size::<Reply>`, and then read the
+remaining bytes. The length is followed by a 24-byte nonce, XChaCha20-Poly1305
+ciphertext, and a 16-byte tag. The inner frame is a `CB` frame of family 4 or 5.
+The request AAD is the challenge; the reply AAD is the request nonce.
+Unencrypted `Command` and `Reply` frames are never accepted on the socket.
+Starting a stopped server process is performed locally by the manager.

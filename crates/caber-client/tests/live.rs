@@ -94,12 +94,12 @@ async fn pin_auth_chat_opus_whisper_file_and_kick() -> Result<()> {
         while !a.state.members.contains_key(&dest) {
             a.next().await?;
         }
-        a.command(C::Message(Chat::Private(dest), "Привет".into()))?;
+        a.command(C::Message(Chat::Private(dest), "Hello".into()))?;
         accepted(&mut a).await?;
         while peer.state.history.is_empty() {
             peer.next().await?;
         }
-        assert_eq!(peer.state.history[0].2, "Привет");
+        assert_eq!(peer.state.history[0].2, "Hello");
         a.command(C::WhisperList {
             id: 7,
             targets: vec![WhisperTarget::User(peer.state.me().context("self")?.uid)],

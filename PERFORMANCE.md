@@ -1,29 +1,29 @@
-# Замеры Caber 0.1.0, Linux x86_64
+# Caber 0.1.0 Benchmarks — Linux x86_64
 
-Сравнение release до и после оптимизации. Rust 1.100, Xvfb 1280×900×24,
-окно клиента 1125×740, исходная отрисовка Mesa llvmpipe. Локальный
-сервер с пресетом clan, два участника (второй — Windows-клиент под Wine).
-Отдельный PipeWire 1.6.12 с pipewire-pulse, виртуальный выход `svbench`
-и его монитор, 48 кГц, без физического микрофона. PTT передаёт тишину
-через штатный тракт с RNNoise и Opus. CPU — процент одного ядра,
-RSS в КиБ. Учитывается только процесс клиента.
+Comparison of release builds before and after optimization. Rust 1.100, Xvfb
+1280×900×24, client window 1125×740, baseline rendering via Mesa llvmpipe. Local
+server with the `clan` preset and two participants (the second running the
+Windows client under Wine). Isolated PipeWire 1.6.12 with `pipewire-pulse`,
+virtual sink `svbench` and its monitor at 48 kHz, with no physical microphone.
+PTT transmits silence through the standard RNNoise and Opus pipeline. CPU is
+percentage of a single core; RSS is in KiB. Only the client process is measured.
 
-| Сборка | CPU, ожидание | RSS | CPU, F8 | RSS |
+| Build | CPU, idle | RSS | CPU, F8 | RSS |
 |---|---:|---:|---:|---:|
-| Исходная, 1 | 7,15 | 181320 | 8,867 | 181704 |
-| Исходная, 2 | 7,40 | 181160 | 9,40 | 181664 |
-| Новый GUI и DSP, до оптимизации PulseAudio | 6,00 | 26084 | 8,20 | 26560 |
-| Итоговая, 1 | 2,25 | 25572 | 4,20 | 25932 |
-| Итоговая, 2 | 2,20 | 25852 | 4,133 | 26212 |
+| Baseline, run 1 | 7.15 | 181320 | 8.867 | 181704 |
+| Baseline, run 2 | 7.40 | 181160 | 9.40 | 181664 |
+| New GUI & DSP, before PulseAudio optimization | 6.00 | 26084 | 8.20 | 26560 |
+| Final, run 1 | 2.25 | 25572 | 4.20 | 25932 |
+| Final, run 2 | 2.20 | 25852 | 4.133 | 26212 |
 
-Первую попытку с повторным использованием занятой Identity и ошибкой
-Conflict исключили, затем запускали варианты с отдельными профилями.
-Подключение и передачу проверяли по состоянию окна и индикатору речи.
+An initial attempt that reused an occupied Identity and hit a `Conflict` error
+was discarded; all recorded runs used separate profiles. Connection and
+transmission state were verified via the window state and speaking indicator.
 
-## Повторение
+## Reproducing
 
-Собрать каждую версию `./build.sh linux`. В изолированной графической и
-звуковой сессии с работающим сервером и вторым клиентом:
+Build each version with `./build.sh linux`. Inside an isolated graphical and
+audio session with a running server and second client:
 
 ```sh
 pactl load-module module-null-sink sink_name=svbench rate=48000
@@ -33,11 +33,11 @@ env -u WAYLAND_DISPLAY LIBGL_ALWAYS_SOFTWARE=1 \
   --input pulseaudio:svbench.monitor --output pulseaudio:svbench
 ```
 
-`PROFILE` — отдельная папка варианта, `BIN` — путь к клиенту, `ROOT` —
-каталог тестового сервера. После 4 с прогрева измерить 20 с без ввода,
-затем `xdotool keydown F8`, через 1 с измерить ещё 15 с и выполнить
-`xdotool keyup F8`. CPU = 100 × разность суммы полей 14 и 15
-`/proc/PID/stat` / `getconf CLK_TCK` / фактические секунды по монотонным
-часам. RSS — строка `Rss` из `/proc/PID/smaps_rollup` в конце интервала.
-Итог относится к этой конфигурации, не к физической речи, аппаратному
-OpenGL, WASAPI или всем поддерживаемым звуковым серверам.
+`PROFILE` is a dedicated directory per variant, `BIN` is the path to the client
+binary, and `ROOT` is the test server directory. After 4 s of warm-up, measure
+20 s idle, then run `xdotool keydown F8`, wait 1 s, measure another 15 s, and run
+`xdotool keyup F8`. CPU = 100 × delta of fields 14 + 15 in `/proc/PID/stat` /
+`getconf CLK_TCK` / elapsed monotonic seconds. RSS is the `Rss` line from
+`/proc/PID/smaps_rollup` at the end of each interval. Results apply specifically
+to this setup—not to physical speech, hardware OpenGL, WASAPI, or all supported
+sound servers.

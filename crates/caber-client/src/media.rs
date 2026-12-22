@@ -70,7 +70,7 @@ impl Media {
         self.flush();
         if self.queue.len() >= 4096 {
             self.target = None;
-            bail!("Переполнение очереди DSP");
+            bail!("DSP queue overflow");
         }
         self.queue.push_back(command);
         self.flush();

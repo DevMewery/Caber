@@ -52,12 +52,12 @@ impl Job {
             let choice = match &file {
                 Some(info) => {
                     dialog
-                        .set_title("Сохранить в новый файл")
+                        .set_title("Save as new file")
                         .set_file_name(&info.name)
                         .save_file()
                         .await
                 }
-                None => dialog.set_title("Загрузить в канал").pick_file().await,
+                None => dialog.set_title("Upload to channel").pick_file().await,
             };
             let Some(choice) = choice else {
                 return Ok(());
@@ -97,7 +97,7 @@ impl Job {
             return;
         };
         let selected = self.progress.borrow().path.is_some();
-        // При отмене сервер мог уже принять последний блок.
+        // When cancelled, the server may have already received the last block.
         if selected && self.download.is_none() {
             refresh.insert(self.channel);
         }
@@ -117,25 +117,25 @@ impl Job {
             .get(&self.channel)
             .map_or_else(|| format!("#{}", self.channel), |c| c.name.clone());
         let title = match &self.download {
-            Some(name) => format!("Скачивание из «{room}»: {name}"),
-            None => format!("Загрузка в «{room}»"),
+            Some(name) => format!("Downloading from \"{room}\": {name}"),
+            None => format!("Uploading to \"{room}\""),
         };
         ui.horizontal_wrapped(|ui| {
             ui.strong(title);
             match &self.status {
                 Status::Running(task) => {
-                    if ui.button("Отменить").clicked() {
+                    if ui.button("Cancel").clicked() {
                         task.abort();
                     }
                 }
                 Status::Done => {
-                    ui.label("Готово");
+                    ui.label("Done");
                 }
                 Status::Cancelled => {
-                    ui.weak("Отменено");
+                    ui.weak("Cancelled");
                 }
                 Status::Failed(err) => {
-                    ui.colored_label(ui.visuals().error_fg_color, format!("Ошибка: {err}"));
+                    ui.colored_label(ui.visuals().error_fg_color, format!("Error: {err}"));
                 }
             }
         });
@@ -146,15 +146,15 @@ impl Job {
             if p.total > 0 {
                 ui.add(
                     egui::ProgressBar::new(p.done as f32 / p.total as f32).text(format!(
-                        "{} из {}",
+                        "{} of {}",
                         size(p.done),
                         size(p.total)
                     )),
                 );
             } else if p.path.is_none() {
-                ui.weak("Выбор файла…");
+                ui.weak("Choosing file…");
             } else {
-                ui.weak("Подготовка передачи…");
+                ui.weak("Preparing transfer…");
             }
         }
     }
@@ -179,7 +179,7 @@ impl Files {
         }
         if let Some(channel) = self.channel {
             let mut open = true;
-            egui::Window::new("Файлы каналов")
+            egui::Window::new("Channel Files")
                 .id(egui::Id::new(("files", s.session)))
                 .open(&mut open)
                 .default_width(540.0)
@@ -190,18 +190,18 @@ impl Files {
                         ui.heading(&room.name);
                         self.catalog(ui, s, channel, transfers, send);
                     } else {
-                        ui.label("Канал больше недоступен.");
+                        ui.label("Channel is no longer available.");
                     }
-                    super::section(ui, "Передачи всех каналов");
+                    super::section(ui, "All Channel Transfers");
                     ui.horizontal_wrapped(|ui| {
                         if self.jobs.iter().any(|j| !j.running())
-                            && ui.button("Убрать завершённые").clicked()
+                            && ui.button("Clear completed").clicked()
                         {
                             self.jobs.retain(Job::running);
                         }
                     });
                     if self.jobs.is_empty() {
-                        ui.weak("Передач пока нет.");
+                        ui.weak("No transfers yet.");
                     }
                     for job in self.jobs.iter().rev() {
                         ui.separator();
@@ -237,25 +237,25 @@ impl Files {
             .any(|j| j.running() && j.progress.borrow().path.is_none());
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(available, egui::Button::new("Загрузить файл…"))
+                .add_enabled(available, egui::Button::new("Upload file…"))
                 .clicked()
             {
                 self.jobs.push(Job::start(channel, None, transfers.clone()));
             }
-            if ui.button("Обновить").clicked() {
+            if ui.button("Refresh").clicked() {
                 self.delete = None;
                 self.refresh.insert(channel);
             }
-            ui.label(format!("Файлов: {}", files.len()));
+            ui.label(format!("Files: {}", files.len()));
         });
         ui.add_space(4.);
-        ui.label("При скачивании укажите новое имя. Существующие файлы не перезаписываются.");
+        ui.label("Choose a new filename when downloading. Existing files are not overwritten.");
         egui::ScrollArea::vertical()
             .id_salt(("catalog", channel))
             .max_height(280.0)
             .show(ui, |ui| {
                 if files.is_empty() {
-                    ui.weak("Нет файлов для отображения.");
+                    ui.weak("No files to display.");
                 }
                 for file in files {
                     ui.push_id(file.id, |ui| {
@@ -269,18 +269,18 @@ impl Files {
                         });
                         ui.horizontal_wrapped(|ui| {
                             if self.delete == Some(file.id) {
-                                ui.label("Удалить файл из канала?");
-                                if ui.button("Да, удалить").clicked() {
+                                ui.label("Delete file from channel?");
+                                if ui.button("Yes, delete").clicked() {
                                     send(ClientPacket::DeleteFile(channel, file.id));
                                     self.refresh.insert(channel);
                                     self.delete = None;
                                 }
-                                if ui.button("Отмена").clicked() {
+                                if ui.button("Cancel").clicked() {
                                     self.delete = None;
                                 }
                             } else {
                                 if ui
-                                    .add_enabled(available, egui::Button::new("Скачать…"))
+                                    .add_enabled(available, egui::Button::new("Download…"))
                                     .clicked()
                                 {
                                     self.jobs.push(Job::start(
@@ -289,7 +289,7 @@ impl Files {
                                         transfers.clone(),
                                     ));
                                 }
-                                if ui.button("Удалить…").clicked() {
+                                if ui.button("Delete…").clicked() {
                                     self.delete = Some(file.id);
                                 }
                             }
@@ -302,15 +302,15 @@ impl Files {
 
 fn size(bytes: u64) -> String {
     let mut value = bytes as f64;
-    for unit in ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ"] {
+    for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
         if value < 1024.0 {
-            return if unit == "Б" {
-                format!("{bytes} Б")
+            return if unit == "B" {
+                format!("{bytes} B")
             } else {
                 format!("{value:.1} {unit}")
             };
         }
         value /= 1024.0;
     }
-    format!("{value:.1} ПиБ")
+    format!("{value:.1} PiB")
 }

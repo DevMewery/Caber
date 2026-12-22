@@ -1,12 +1,13 @@
-# Caber — аудиоядро
+# Caber — Audio Engine
 
-Сборка из корня workspace (Rust 1.85+, CMake, компилятор C).
-На Linux нужны pkg-config, clang/libclang и заголовки ALSA, PipeWire,
-SPA и PulseAudio. Для Debian/Ubuntu: `build-essential cmake pkg-config
-clang libclang-dev libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libpulse-dev`.
-Для Windows MSVC нужны Visual Studio Build Tools с C++ и Windows SDK.
-`.cargo/config.toml` заставляет audiopus_sys собрать встроенный Opus
-через CMake; не задавайте `OPUS_LIB_DIR` или `LIBOPUS_LIB_DIR` на внешнюю сборку.
+Build from the workspace root (Rust 1.85+, CMake, C compiler).
+On Linux, you need `pkg-config`, `clang`/`libclang`, and headers for ALSA,
+PipeWire, SPA, and PulseAudio. On Debian/Ubuntu: `build-essential cmake
+pkg-config clang libclang-dev libasound2-dev libpipewire-0.3-dev libspa-0.2-dev
+libpulse-dev`. On Windows MSVC, install Visual Studio Build Tools with C++ and
+the Windows SDK. `.cargo/config.toml` configures `audiopus_sys` to build bundled
+Opus via CMake; do not point `OPUS_LIB_DIR` or `LIBOPUS_LIB_DIR` to an external
+build.
 
 ```sh
 cargo test --locked --workspace
@@ -16,63 +17,62 @@ cargo run --locked --release -p caber-audio --example mic_test
 cargo run --locked --release -p caber-audio --example mic_test -- --monitor
 ```
 
-`loopback` прогоняет 500 синтетических кадров через кодирование, потерю
-каждого пятидесятого пакета, декодирование и микшер. Без пауз и без
-использования устройств. Время этого прогона не равно загрузке CPU клиента.
-`mic_test` перечисляет устройства; `--monitor` включает локальное прослушивание
-на пять секунд (используйте наушники). После флага можно указать имя
-бэкенда из списка. Это примеры Cargo, а не дополнительные программы релиза.
+`loopback` pushes 500 synthetic frames through encoding, dropping every 50th
+packet, decoding, and mixing—without pacing or audio devices. Its wall-clock
+time does not reflect client CPU usage. `mic_test` lists devices; `--monitor`
+enables local mic monitoring for five seconds (use headphones). You can pass a
+backend name from the list after the flag. These are Cargo examples, not release
+binaries.
 
-## Интеграция
+## Integration
 
-1. `worker::start(&DeviceOptions::default(), Profile::Voice, 48)` возвращает
-   `RunningAudio` и `AudioPort`. Храните первый объект до конца работы.
-   Его Drop останавливает DSP и освобождает потоки; не вызывать в коллбэке.
-   Выбрать устройства можно через `device::hosts`, `list_devices` и
-   `supported_configs`. Без явного выбора на Linux порядок — PipeWire,
-   PulseAudio, ALSA; на Windows — WASAPI Shared. При отказе фиксированного
-   размера пробуется системный, затем другие поддерживаемые форматы.
-   При недоступности устройств возвращается `StartError`. После отключения
-   устройства проверьте `streams.stats.errors` и заново откройте нужную пару.
-2. `AudioPort` передаётся одному владельцу, например сетевой задаче.
-   Команды и входящие пакеты обрабатываются в порядке поступления.
-   64 места зарезервированы под команды, полную очередь можно обработать
-   повтором возвращённой команды. Перегрузка не блокирует CPAL.
-3. До подключения передача выключена. Через `Command::Codec` задайте
-   профиль, битрейт и доступный размер **после** вычета заголовка.
-   При изменении маршрута, вкладки или начале нажатия PTT назначайте новый
-   `Controls.transmit = Some(token)` через `Command::Controls`. Извлекайте
-   `next_frame(token)` только для актуального разрешённого маршрута. Сам
-   токен локальный; в сеть уходят `VoiceHeader` и `frame.payload()`.
-   При отключении задайте `None`. Режим `monitor` не передаёт микрофон.
-4. Вход: `voice::parse`, поиск UID по достоверному списку участников,
-   `OpusFrame::from_payload`, `AudioPort::receive`. Для `Peer.connection`
-   используйте новый идентификатор при каждом переподключении. Последовательность
-   u32 должна продолжаться после паузы речи. При выходе отправьте
-   `Command::Remove` и прекратите приём пакетов этой сессии.
-5. Громкость `Command::Volume` применяется по UID ко всем вкладкам.
-   `Command::Play` запускает локальное уведомление. Уровень — `port.dbfs()`,
-   ошибки и сбросы — `port.errors()` / `port.dropped()`. Для прямого
-   встраивания в собственный цикл доступен `engine::Engine`, включая
-   `jitter(peer).map(|j| j.stats())`.
+1. `worker::start(&DeviceOptions::default(), Profile::Voice, 48)` returns
+   `RunningAudio` and `AudioPort`. Keep `RunningAudio` alive for the duration of
+   audio playback/capture. Dropping it stops DSP and frees streams; never drop it
+   inside a callback. Devices can be enumerated via `device::hosts`,
+   `list_devices`, and `supported_configs`. Without an explicit choice, Linux
+   tries PipeWire, PulseAudio, then ALSA; Windows uses WASAPI Shared. If a fixed
+   buffer size is rejected, the system default is tried, followed by other
+   supported formats. If no device is available, `StartError` is returned. After
+   a device disconnect, inspect `streams.stats.errors` and reopen the desired pair.
+2. `AudioPort` is owned by a single caller (for example, the network task).
+   Commands and incoming packets are processed in arrival order. 64 slots are
+   reserved for commands; a full queue can be handled by retrying the returned
+   command. Overload never blocks CPAL.
+3. Transmission is disabled before connecting. Use `Command::Codec` to set the
+   profile, bitrate, and available payload size **after** subtracting the header.
+   When changing routes, switching tabs, or pressing PTT, assign a new
+   `Controls.transmit = Some(token)` via `Command::Controls`. Pull
+   `next_frame(token)` only for the currently authorized route. The token is
+   strictly local; only `VoiceHeader` and `frame.payload()` go over the wire.
+   Set `None` on disconnect. `monitor` mode never transmits microphone audio.
+4. Inbound path: `voice::parse`, look up the UID from the authoritative member
+   list, wrap with `OpusFrame::from_payload`, and pass to `AudioPort::receive`.
+   Use a fresh `Peer.connection` ID on every reconnect. The `u32` sequence number
+   must continue monotonically across speech pauses. When a participant leaves,
+   send `Command::Remove` and stop feeding packets for that session.
+5. `Command::Volume` applies per UID across all tabs. `Command::Play` triggers a
+   local notification sound. Level is exposed via `port.dbfs()`, and errors/drops
+   via `port.errors()` / `port.dropped()`. For direct embedding in a custom loop,
+   `engine::Engine` is available, including `jitter(peer).map(|j| j.stats())`.
 
-## Временные ограничения
+## Real-Time Constraints
 
-Коллбэки данных делают только преобразование PCM, сведение/дублирование
-каналов, передачу через SPSC `rtrb` и обновление атомиков. Поток DSP
-собирает 960 отсчётов 48 кГц, применяет RNNoise блоками по 480,
-вычисляет RMS dBFS и гистерезис VAD, кодирует Opus. Линейный ресемплер
-сохраняет фазу между блоками. Выход синхронизирован по потреблению DAC.
+Audio callbacks perform only PCM conversion, channel downmix/duplication, SPSC
+`rtrb` ring-buffer transfers, and atomic updates. The DSP thread gathers 960
+samples at 48 kHz, runs RNNoise in 480-sample blocks, computes RMS dBFS and VAD
+hysteresis, and encodes Opus. A linear resampler preserves phase across blocks.
+Output is paced by DAC consumption.
 
-Буфер на говорящего: окно 16 пакетов, целевая задержка 2–6 кадров,
-до трёх последовательных PLC. Для снижения задержки без пропуска речи
-уменьшение применяется при следующем старте. До 128 одновременно активных
-декодеров, неактивные освобождаются через 2 секунды. Это не лимит
-числа подключённых участников. Для измерения реального бюджета CPU/RAM
-и задержки нужны целевые машины, драйверы и нагрузка клиента.
+Per-speaker jitter buffer: 16-packet window, 2–6 frame target delay, up to three
+consecutive PLC frames. To reduce latency without clipping speech, shrink
+adjustments are applied on the next talkspurt. Up to 128 active decoders
+simultaneously; idle decoders are released after 2 seconds (this is not a cap on
+connected users). Measuring real CPU/RAM budgets and latency requires target
+hardware, drivers, and realistic client workloads.
 
-Linux: `vendor/pulseaudio` содержит исходники `pulseaudio` 0.3.2 (MIT,
-Colin Marc) из crates.io. В `client/reactor.rs` порция чтения сокета
-уменьшена с 1 МиБ до 8 КиБ; крупные сообщения собираются из нескольких
-чтений. Длительность звукового кадра и параметры устройств не меняются.
-Проверка состояния потока записана без let chains для Rust 1.85.
+Linux: `vendor/pulseaudio` contains the source of `pulseaudio` 0.3.2 (MIT,
+Colin Marc) from crates.io. In `client/reactor.rs`, the socket read chunk size is
+reduced from 1 MiB to 8 KiB; larger messages are reassembled across multiple
+reads. Audio frame duration and device parameters are unchanged. Stream state
+checks are written without let-chains to preserve Rust 1.85 compatibility.

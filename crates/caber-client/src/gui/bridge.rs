@@ -135,7 +135,7 @@ async fn network(
             }
             _=refresh.tick(),if !dirty.is_empty() || !state.speaking.is_empty() || audio.is_some()=>{
                 if audio.as_ref().is_some_and(|r:&RunningAudio|!r.is_running()){
-                    notify(Notice::Error("DSP остановлен".into()));h.media=None;audio=None;
+                    notify(Notice::Error("DSP stopped".into()));h.media=None;audio=None;
                 }
                 None
             }
@@ -149,9 +149,9 @@ async fn network(
                     Ok((id,Update::Activity(Event::Packet(p))))=>{
                         dirty.insert(id);
                         match p {
-                            S::Poke(who,text)=>notify(Notice::Log(id,format!("Вас позвали (#{who}): {text}"))),
+                            S::Poke(who,text)=>notify(Notice::Log(id,format!("Poked by #{who}: {text}"))),
                             S::Info(i)=>notify(Notice::Info(id,i)),
-                            S::Rejected(f)=>notify(Notice::Log(id,format!("Отказ сервера: {f:?}"))),
+                            S::Rejected(f)=>notify(Notice::Log(id,format!("Server rejected: {f:?}"))),
                             S::Log(s)=>notify(Notice::Log(id,s)),
                             _=>{}
                         }
@@ -271,12 +271,12 @@ fn apply(
             .sessions
             .get_mut(&id)
             .filter(|s| s.id == g)
-            .context("Сессия закрыта")?
+            .context("Session closed")?
             .command(p)?,
         Cmd::Whisper(id, g, targets) => {
             ensure!(
                 h.active == Some(id) && h.current()?.id == g,
-                "Сменился активный сервер"
+                "Active server changed"
             );
             let enabled = !targets.is_empty();
             audio(h)?.release()?;

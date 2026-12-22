@@ -1,79 +1,80 @@
-# Caber — headless-сервер
+# Caber — Headless Server
 
-Для сборки сервера достаточно Rust 1.85+ и системной цепочки сборки C.
-SQLite встроена. Сборка `-p caber-server` не собирает CPAL или GUI.
+Building the server requires only Rust 1.85+ and a system C toolchain.
+SQLite is embedded. Building `-p caber-server` does not compile CPAL or any GUI
+crates.
 
 ```sh
 cargo build --locked --release -p caber-server
-./target/release/caber-server init --root ./my-server --name "Ночной рейд" --preset clan --slots 32
+./target/release/caber-server init --root ./my-server --name "Night Raid" --preset clan --slots 32
 ./target/release/caber-server run --root ./my-server
 ```
 
-На Windows запускайте `.\target\release\caber-server.exe` с теми же
-параметрами. Без `--root` используется `servers/default` внутри пользовательского
-каталога данных Caber. `init` принимает только пустой либо новый каталог.
-Сохраните выведенный **First admin privilege key**: он одноразовый, в БД
-остаётся хеш. Сертификат проверяется клиентом по отпечатку BLAKE3 от DER.
-Для использования как доверенного корня имя сертификата — `localhost`,
-фактический адрес подключения можно задать отдельно.
+On Windows, run `.\target\release\caber-server.exe` with the same arguments.
+Without `--root`, `servers/default` inside the user's Caber data directory is
+used. `init` accepts only an empty or non-existent directory. Save the printed
+**First admin privilege key**: it is one-time use and only its hash is stored in
+the database. Clients verify the server certificate by the BLAKE3 hash of its DER
+encoding. When used as a trusted root, the certificate's name is `localhost`; the
+actual connection address can be specified separately.
 
-Параметры `init`: `--name`, `--welcome`, `--slots 8..1024`, `--port 9987`,
+`init` options: `--name`, `--welcome`, `--slots 8..1024`, `--port 9987`,
 `--bind 0.0.0.0`, `--admin-port 0`, `--preset clan|friends|esports|empty`,
-`--password-stdin` (одна строка), `--upnp` (сохранить настройку для менеджера).
-Для клиентов нужен только **UDP 9987** или выбранный порт. Admin IPC доступен
-на `127.0.0.1`, TCP-порт по умолчанию выбирает ОС. Остановка: Ctrl+C,
-SIGTERM на Unix, либо IPC. Изменения порта применяются при перезапуске.
+`--password-stdin` (single line), `--upnp` (persist setting for the manager).
+Clients only need **UDP 9987** or your chosen port. Admin IPC listens on
+`127.0.0.1` with an OS-assigned TCP port by default. Stop via Ctrl+C, SIGTERM on
+Unix, or IPC. Port changes take effect on restart.
 
-## Содержимое профиля
+## Profile Contents
 
-| Путь | Назначение |
+| Path | Purpose |
 |---|---|
-| `config.toml` | Параметры сервера, Argon2id-хеш пароля, квота файлов |
-| `cert.der`, `key.der` | Самоподписанный сертификат и приватный ключ PKCS#8 |
-| `admin.key`, `admin.addr` | Секрет IPC (32 байта) и адрес работающего процесса |
-| `profile.lock` | Эксклюзивная блокировка каталога |
-| `server.db` | SQLite: транзакционный каталог postcard с каналами, группами, иконками, членством, ключами, банами, метаданными файлов |
-| `files/<id>` | Проверенные по BLAKE3 файлы; имя клиента не является путём |
-| `snapshots/<id>/` | Согласованные копии для упаковки менеджером |
+| `config.toml` | Server settings, Argon2id password hash, file quota |
+| `cert.der`, `key.der` | Self-signed certificate and PKCS#8 private key |
+| `admin.key`, `admin.addr` | IPC secret (32 bytes) and running process address |
+| `profile.lock` | Exclusive directory lock |
+| `server.db` | SQLite: transactional postcard catalog with channels, groups, icons, memberships, keys, bans, and file metadata |
+| `files/<id>` | BLAKE3-verified files; client filenames are never used as paths |
+| `snapshots/<id>/` | Consistent snapshots for packaging by the manager |
 
-`storage::init`, `storage::load_config` и `admin::request` доступны как Rust API.
-Менеджер читает `admin.addr` как `SocketAddr`, ключ — через `AdminKey::new`.
-Команды и формат описаны в `caber-proto/src/admin.rs` и `PROTOCOL.md`.
-Результат `PrepareBackup` содержит ID подкаталога. Снимок включает секреты,
-его следует хранить с теми же правами, что и профиль.
+`storage::init`, `storage::load_config`, and `admin::request` are exposed as a
+Rust API. The manager reads `admin.addr` as a `SocketAddr` and loads the secret
+via `AdminKey::new`. Commands and wire format are defined in
+`caber-proto/src/admin.rs` and `PROTOCOL.md`. `PrepareBackup` returns a
+subdirectory ID. Snapshots include secrets and must be protected with the same
+permissions as the profile directory.
 
-Для менеджера: `Command::Configure` принимает все `Settings` целиком и
-`PasswordChange::{Keep,Remove,Set}`. `Restart` сначала подтверждается по
-текущему IPC-соединению; затем CLI освобождает сокеты и заново открывает
-профиль. Если `admin_port = 0`, перечитайте `admin.addr` и проверьте
-`Status` с тем же ключом. Успешная запись `admin.addr` сама по себе
-не подтверждает доступность процесса. `Logs { after: 0 }` возвращает до
-512 последних строк, затем передавайте полученный `cursor` в `after`.
-После перезапуска курсор начинается заново. `cpu_millicores = 1000`
-означает одно полностью занятое ядро, счётчики трафика — байты UDP.
+For the manager: `Command::Configure` accepts the complete `Settings` struct and
+`PasswordChange::{Keep,Remove,Set}`. `Restart` is acknowledged first on the
+current IPC connection; the CLI then releases sockets and reopens the profile.
+When `admin_port = 0`, re-read `admin.addr` and verify `Status` with the same
+key—a newly written `admin.addr` alone does not guarantee the process is ready.
+`Logs { after: 0 }` returns up to the last 512 lines; pass the returned `cursor`
+in subsequent `after` calls. The cursor resets on restart. `cpu_millicores = 1000`
+represents one fully utilized CPU core; traffic counters report UDP bytes.
 
-## Правила v1
+## v1 Rules
 
-- Лобби — канал 1, базовая группа Guest — 1, администраторы — 2.
-  Вновь созданные каналы и группы получают свободный числовой ID,
-  предложенный клиентом; конфликты отклоняются. `SaveGroup` создаёт или обновляет группу.
-- Перемещение сбрасывает временный Grant Talk. Временный канал создаётся
-  с автоматическим входом и удаляется после выхода последнего участника,
-  если у него нет подканалов. Полупостоянные каналы живут до рестарта.
-- Данные участников видимы согласно Subscribe. Пароль Join сам по себе
-  не скрывает участников: для этого установите порог Subscribe.
-- До 16 списков шёпота на соединение. Для другого канала нужны видимость,
-  Join и Talk; через границу защищённого паролем канала шёпот не доставляется.
-  Маршруты пересчитываются при изменении прав и состава. Пересылка
-  разделяет буфер `Bytes` и не декодирует Opus.
-- Файлы доступны в текущем канале. По умолчанию квота 1 ГиБ, до 1024 файлов
-  на канал и 4096 на профиль, до 4 параллельных передач клиента и 32 на сервер.
-  Приоритет потока управления +10, скачивания −10. При загрузке клиент
-  также должен назначить низкий приоритет своему потоку.
-- Сетевой транспорт использует стандартный UDP-адаптер Quinn. При отказе
-  Windows в расширенных параметрах сокета (Winsock 10042/10045) `wire::endpoint`
-  переключается на Tokio UDP без ECN и offload. Проверка TLS, авторизация,
-  шифрование, QUIC Streams и Datagrams остаются обязательными в обоих режимах.
+- Lobby is channel 1, the default Guest group is 1, and administrators are group 2.
+  Newly created channels and groups receive a free numeric ID proposed by the
+  client; conflicts are rejected. `SaveGroup` creates or updates a group.
+- Moving channels clears temporary Grant Talk. Temporary channels are created
+  with automatic join and deleted when the last participant leaves, provided they
+  have no subchannels. Semi-permanent channels persist until server restart.
+- Participant info is visible according to Subscribe permissions. A Join password
+  alone does not hide participants—set a Subscribe threshold for that.
+- Up to 16 whisper lists per connection. Whispering to another channel requires
+  visibility, Join, and Talk permissions; whispers do not cross into
+  password-protected channels. Routes are recalculated when permissions or
+  membership change. Forwarding shares a `Bytes` buffer and does not decode Opus.
+- Files are scoped to the current channel. Defaults: 1 GiB quota, up to 1024
+  files per channel and 4096 per profile, up to 4 concurrent transfers per client
+  and 32 per server. Control stream priority is +10; download priority is −10.
+  Clients should also assign low priority to upload streams.
+- Network transport uses Quinn's standard UDP socket adapter. If Windows rejects
+  extended socket options (Winsock 10042/10045), `wire::endpoint` falls back to
+  Tokio UDP without ECN or offload. TLS verification, authentication, encryption,
+  QUIC Streams, and Datagrams remain mandatory in both modes.
 
 ```sh
 cargo test --locked -p caber-server

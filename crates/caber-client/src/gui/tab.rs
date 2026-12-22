@@ -41,12 +41,12 @@ enum ScopeKind {
 impl Prompt {
     fn title(self) -> &'static str {
         match self {
-            Self::Key => "Ключ привилегий",
-            Self::Rename => "Новый никнейм",
-            Self::Join(_) => "Пароль канала",
-            Self::Poke(_) => "Позвать участника",
-            Self::Kick(..) => "Исключить · причина",
-            Self::Ban(_) => "Блокировка UID · причина",
+            Self::Key => "Privilege Key",
+            Self::Rename => "New Nickname",
+            Self::Join(_) => "Channel Password",
+            Self::Poke(_) => "Poke Member",
+            Self::Kick(..) => "Kick · Reason",
+            Self::Ban(_) => "Ban UID · Reason",
         }
     }
     fn packet(self, text: String, minutes: u32) -> C {
@@ -142,24 +142,24 @@ impl Tab {
         self.prompt = Some((p, String::new(), 0));
     }
     pub fn menus(&mut self, ui: &mut Ui, s: &State, send: &mut dyn FnMut(C)) {
-        ui.menu_button("Сервер", |ui| {
-            if menu(ui, "Сменить никнейм…") {
+        ui.menu_button("Server", |ui| {
+            if menu(ui, "Change nickname…") {
                 self.ask(Prompt::Rename);
             }
-            if menu(ui, "Использовать ключ привилегий…") {
+            if menu(ui, "Use Privilege Key…") {
                 self.ask(Prompt::Key);
             }
-            if menu(ui, "Новый канал…") {
+            if menu(ui, "New channel…") {
                 self.admin = Some(Admin::channel(s, None, None));
             }
-            if menu(ui, "Группы и права…") {
+            if menu(ui, "Groups & permissions…") {
                 self.admin = Some(Admin::groups());
             }
-            if menu(ui, "Блокировки…") {
+            if menu(ui, "Bans…") {
                 send(C::ListBans);
                 self.admin = Some(Admin::bans());
             }
-            if menu(ui, "Список шёпота…") {
+            if menu(ui, "Whisper list…") {
                 self.whisper_open = true;
             }
         });
@@ -178,44 +178,44 @@ impl Tab {
         let s = &l.view.state;
         let id = m.session;
         ui.strong(&m.nick);
-        if menu(ui, "Копировать UID") {
+        if menu(ui, "Copy UID") {
             ui.ctx().copy_text(m.uid.to_string());
         }
-        if menu(ui, "Статистика соединения") {
+        if menu(ui, "Connection stats") {
             self.selection = Item::User(id);
             l.send(C::Inspect(id));
         }
         if id == s.session {
-            if menu(ui, "Сменить никнейм…") {
+            if menu(ui, "Change nickname…") {
                 self.ask(Prompt::Rename);
             }
         } else {
-            if menu(ui, "Личное сообщение") {
+            if menu(ui, "Private message") {
                 self.private.insert(id, m.nick.clone());
                 self.chat = Some(Chat::Private(id));
             }
-            if menu(ui, "Позвать…") {
+            if menu(ui, "Poke…") {
                 self.ask(Prompt::Poke(id));
             }
-            if menu(ui, "Шептать участнику") {
+            if menu(ui, "Whisper to member") {
                 self.targets = vec![WhisperTarget::User(m.uid)];
                 l.whisper(self.targets.clone());
             }
-            if menu(ui, "Громкость участника") {
+            if menu(ui, "Member volume") {
                 self.selection = Item::User(id);
             }
             ui.separator();
             if menu(
                 ui,
                 if m.talk_granted {
-                    "Забрать слово"
+                    "Revoke talk power"
                 } else {
-                    "Дать слово"
+                    "Grant talk power"
                 },
             ) {
                 l.send(C::GrantTalk(id, !m.talk_granted));
             }
-            ui.menu_button("Переместить", |ui| {
+            ui.menu_button("Move", |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(280.)
                     .show(ui, |ui| {
@@ -226,17 +226,17 @@ impl Tab {
                         }
                     });
             });
-            if menu(ui, "Исключить из канала…") {
+            if menu(ui, "Kick from channel…") {
                 self.ask(Prompt::Kick(id, ScopeKind::Channel(m.channel)));
             }
-            if menu(ui, "Исключить с сервера…") {
+            if menu(ui, "Kick from server…") {
                 self.ask(Prompt::Kick(id, ScopeKind::Server));
             }
-            if menu(ui, "Заблокировать…") {
+            if menu(ui, "Ban…") {
                 self.ask(Prompt::Ban(m.uid));
             }
         }
-        ui.menu_button("Членство в группах", |ui| {
+        ui.menu_button("Group membership", |ui| {
             egui::ScrollArea::vertical()
                 .max_height(300.)
                 .show(ui, |ui| {
@@ -278,7 +278,7 @@ impl Tab {
             let r = ui.selectable_label(
                 self.selection == Item::User(id),
                 Text::new(if me {
-                    format!("{} (вы)", m.nick)
+                    format!("{} (you)", m.nick)
                 } else {
                     m.nick.clone()
                 })
@@ -294,7 +294,7 @@ impl Tab {
             r.context_menu(|ui| self.user_menu(ui, l, m));
             if m.talk_granted {
                 ui.colored_label(GREEN, icon::MICROPHONE)
-                    .on_hover_text("Дано слово");
+                    .on_hover_text("Talk power granted");
             }
             for group in m.groups.iter().filter_map(|g| l.view.state.groups.get(g)) {
                 if let Some(data) = &group.icon {
@@ -338,13 +338,13 @@ impl Tab {
             self.selection = Item::Server;
         }
         root.context_menu(|ui| {
-            if menu(ui, "Создать канал…") {
+            if menu(ui, "Create channel…") {
                 self.admin = Some(Admin::channel(s, None, None));
             }
-            if menu(ui, "Группы и права…") {
+            if menu(ui, "Groups & permissions…") {
                 self.admin = Some(Admin::groups());
             }
-            if menu(ui, "Ключ привилегий…") {
+            if menu(ui, "Privilege key…") {
                 self.ask(Prompt::Key);
             }
         });
@@ -415,7 +415,7 @@ impl Tab {
                             self.selection = Item::Channel(id);
                         }
                         r.context_menu(|ui| {
-                            if menu(ui, "Изменить разделитель…") {
+                            if menu(ui, "Edit spacer…") {
                                 self.admin = Some(Admin::channel(s, Some(id), c.parent));
                             }
                         });
@@ -434,11 +434,7 @@ impl Tab {
                                 egui::Button::new(Text::new(glyph).color(DIM).size(12.))
                                     .frame(false),
                             )
-                            .on_hover_text(if folded {
-                                "Развернуть"
-                            } else {
-                                "Свернуть"
-                            })
+                            .on_hover_text(if folded { "Expand" } else { "Collapse" })
                             .clicked()
                             && !self.folded.remove(&id)
                         {
@@ -470,27 +466,27 @@ impl Tab {
                         self.join(l, c);
                     }
                     r.context_menu(|ui| {
-                        if menu(ui, "Войти") {
+                        if menu(ui, "Join") {
                             self.join(l, c);
                         }
-                        if menu(ui, "Подписаться") {
+                        if menu(ui, "Subscribe") {
                             l.send(C::Subscribe(id, true));
                         }
-                        if menu(ui, "Отписаться") {
+                        if menu(ui, "Unsubscribe") {
                             l.send(C::Subscribe(id, false));
                         }
-                        if menu(ui, "Файлы…") {
+                        if menu(ui, "Files…") {
                             self.files.open(id);
                         }
-                        if menu(ui, "Шептать в канал") {
+                        if menu(ui, "Whisper to channel") {
                             self.targets = vec![WhisperTarget::Channel(id)];
                             l.whisper(self.targets.clone());
                         }
                         ui.separator();
-                        if menu(ui, "Создать подканал…") {
+                        if menu(ui, "Create subchannel…") {
                             self.admin = Some(Admin::channel(s, None, Some(id)));
                         }
-                        if menu(ui, "Изменить или удалить…") {
+                        if menu(ui, "Edit or delete…") {
                             self.admin = Some(Admin::channel(s, Some(id), c.parent));
                         }
                     });
@@ -501,7 +497,7 @@ impl Tab {
                             if inside { MINT } else { DIM },
                             Text::new(count.to_string()).monospace(),
                         )
-                        .on_hover_text("Видимые участники канала");
+                        .on_hover_text("Visible channel members");
                     });
                 });
                 if folded {
@@ -533,30 +529,30 @@ impl Tab {
                     ui.colored_label(
                         DIM,
                         format!(
-                            "Канал #{id}    ·    Opus {:?}    ·    {} кбит/с",
+                            "Channel #{id}    ·    Opus {:?}    ·    {} kbps",
                             c.profile, c.bitrate_kbps
                         ),
                     );
                     ui.separator();
                     ui.label(&c.topic);
                     ui.label(format!(
-                        "Мест: {}     Пароль: {}",
-                        c.slots.map_or("без ограничения".into(), |v| v.to_string()),
-                        if c.locked { "да" } else { "нет" }
+                        "Slots: {}     Password: {}",
+                        c.slots.map_or("unlimited".into(), |v| v.to_string()),
+                        if c.locked { "yes" } else { "no" }
                     ));
                     ui.horizontal_wrapped(|ui| {
-                        if spacer(c).is_none() && primary(ui, "Войти в канал") {
+                        if spacer(c).is_none() && primary(ui, "Join channel") {
                             self.join(l, c);
                         }
-                        if ui.button("Файлы").clicked() {
+                        if ui.button("Files").clicked() {
                             self.files.open(id);
                         }
-                        if ui.button("Изменить").clicked() {
+                        if ui.button("Edit").clicked() {
                             self.admin = Some(Admin::channel(s, Some(id), c.parent));
                         }
                     });
                 } else {
-                    ui.weak("Канал удалён");
+                    ui.weak("Channel deleted");
                 }
             }
             Item::User(id) => {
@@ -565,7 +561,7 @@ impl Tab {
                     ui.colored_label(
                         DIM,
                         format!(
-                            "Сессия #{id}    ·    {}",
+                            "Session #{id}    ·    {}",
                             s.channels.get(&m.channel).map_or("—", |c| &c.name)
                         ),
                     );
@@ -584,7 +580,7 @@ impl Tab {
                             .add(
                                 egui::Slider::new(&mut v, 0..=200)
                                     .suffix(" %")
-                                    .text("Громкость"),
+                                    .text("Volume"),
                             )
                             .changed()
                         {
@@ -592,20 +588,20 @@ impl Tab {
                         }
                     }
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("Статистика").clicked() {
+                        if ui.button("Stats").clicked() {
                             l.send(C::Inspect(id));
                         }
-                        ui.menu_button("Действия", |ui| self.user_menu(ui, l, m));
+                        ui.menu_button("Actions", |ui| self.user_menu(ui, l, m));
                     });
                     if let Some(i) = self
                         .info
                         .as_ref()
                         .filter(|i| i.session == id && i.uid == m.uid)
                     {
-                        ui.label(format!("{}  ·  {} с  ·  {} бит/с\nPing {:.1} мс  ·  Джиттер {:.1} мс  ·  Потери {:.2} %",i.os,i.uptime_s,i.bitrate_bps,i.ping_us as f32/1000.,i.jitter_us as f32/1000.,i.loss_basis_points as f32/100.));
+                        ui.label(format!("{}  ·  {} s  ·  {} bps\nPing {:.1} ms  ·  Jitter {:.1} ms  ·  Loss {:.2} %",i.os,i.uptime_s,i.bitrate_bps,i.ping_us as f32/1000.,i.jitter_us as f32/1000.,i.loss_basis_points as f32/100.));
                     }
                 } else {
-                    ui.weak("Участник вышел");
+                    ui.weak("Member disconnected");
                 }
             }
             Item::Server => {
@@ -613,7 +609,7 @@ impl Tab {
                 ui.colored_label(
                     DIM,
                     format!(
-                        "{}  Видно участников: {}   ·   Мест: {}   ·   Каналов: {}",
+                        "{}  Visible members: {}   ·   Slots: {}   ·   Channels: {}",
                         icon::USERS,
                         s.members.len(),
                         s.slots,
@@ -625,7 +621,7 @@ impl Tab {
                     ui.label(&s.message);
                 }
                 if let (Some(me), Some(room)) = (s.me(), s.room()) {
-                    section(ui, "Текущий канал");
+                    section(ui, "Current Channel");
                     ui.colored_label(
                         MINT,
                         format!("{}   {}    /    {}", icon::HEADPHONES, me.nick, room.name),
@@ -633,14 +629,13 @@ impl Tab {
                     ui.colored_label(
                         DIM,
                         format!(
-                            "Opus {:?}   ·   {} кбит/с   ·   QUIC / TLS 1.3",
+                            "Opus {:?}   ·   {} kbps   ·   QUIC / TLS 1.3",
                             room.profile, room.bitrate_kbps
                         ),
                     );
                 }
                 ui.add_space(12.);
-                if ui.button("Использовать ключ привилегий…").clicked()
-                {
+                if ui.button("Use Privilege Key…").clicked() {
                     self.ask(Prompt::Key);
                 }
             }
@@ -658,7 +653,7 @@ impl Tab {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui
-                        .selectable_label(self.chat == Some(Chat::Server), "Сервер")
+                        .selectable_label(self.chat == Some(Chat::Server), "Server")
                         .clicked()
                     {
                         self.chat = Some(Chat::Server);
@@ -666,7 +661,11 @@ impl Tab {
                     if ui
                         .selectable_label(
                             self.chat.as_ref() == Some(&room),
-                            format!("{}  {}", icon::CHAT, s.room().map_or("Канал", |c| &c.name)),
+                            format!(
+                                "{}  {}",
+                                icon::CHAT,
+                                s.room().map_or("Channel", |c| &c.name)
+                            ),
                         )
                         .clicked()
                     {
@@ -687,7 +686,7 @@ impl Tab {
                         {
                             self.chat = Some(Chat::Private(id));
                         }
-                        if tool(ui, icon::X, "Закрыть личный чат", DIM).clicked() {
+                        if tool(ui, icon::X, "Close private chat", DIM).clicked() {
                             closed = Some(id);
                         }
                     }
@@ -737,17 +736,17 @@ impl Tab {
             let input = ui.add(
                 egui::TextEdit::singleline(draft)
                     .margin(egui::Margin::symmetric(10, 7))
-                    .hint_text("Написать сообщение…")
+                    .hint_text("Type a message…")
                     .desired_width((ui.available_width() - 60.).max(80.)),
             );
             let go = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (tool(ui, icon::PAPER_PLANE_RIGHT, "Отправить · Enter", MINT).clicked() || go)
+            if (tool(ui, icon::PAPER_PLANE_RIGHT, "Send · Enter", MINT).clicked() || go)
                 && !draft.trim().is_empty()
             {
                 if draft.len() <= 8192 {
                     l.send(C::Message(chat, std::mem::take(draft)));
                 } else {
-                    self.log("Сообщение длиннее 8192 байт".into());
+                    self.log("Message exceeds 8192 bytes".into());
                 }
                 input.request_focus();
             }
@@ -775,9 +774,9 @@ impl Tab {
                             .desired_width(345.),
                     );
                     if matches!(kind, Prompt::Ban(_)) {
-                        ui.add(egui::DragValue::new(minutes).suffix(" мин · 0 навсегда"));
+                        ui.add(egui::DragValue::new(minutes).suffix(" min · 0 permanent"));
                     }
-                    go = primary(ui, "Подтвердить")
+                    go = primary(ui, "Confirm")
                         || input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 });
             if go {
@@ -788,10 +787,10 @@ impl Tab {
             }
         }
         let mut open = self.whisper_open;
-        egui::Window::new("Список шёпота")
+        egui::Window::new("Whisper List")
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label(format!("Выбрано: {} / 256", self.targets.len()));
+                ui.label(format!("Selected: {} / 256", self.targets.len()));
                 egui::ScrollArea::vertical()
                     .max_height(300.)
                     .show(ui, |ui| {
@@ -806,19 +805,22 @@ impl Tab {
                             }
                         };
                         for m in s.members.values().filter(|m| m.session != s.session) {
-                            target(WhisperTarget::User(m.uid), format!("Участник · {}", m.nick));
+                            target(WhisperTarget::User(m.uid), format!("Member · {}", m.nick));
                         }
                         for c in s.channels.values() {
-                            target(WhisperTarget::Channel(c.id), format!("Канал · {}", c.name));
+                            target(
+                                WhisperTarget::Channel(c.id),
+                                format!("Channel · {}", c.name),
+                            );
                         }
                         for g in s.groups.values() {
-                            target(WhisperTarget::Group(g.id), format!("Группа · {}", g.name));
+                            target(WhisperTarget::Group(g.id), format!("Group · {}", g.name));
                         }
                     });
-                if primary(ui, "Применить список") {
+                if primary(ui, "Apply list") {
                     l.whisper(self.targets.clone());
                 }
-                if ui.button("Отключить и очистить").clicked() {
+                if ui.button("Disable and clear").clicked() {
                     self.targets.clear();
                     l.whisper(vec![]);
                 }
@@ -858,7 +860,7 @@ impl Tab {
                     .show(ui, |ui| {
                         if let Some(line) = self.log.back() {
                             ui.colored_label(DIM, line);
-                            ui.collapsing("Журнал сервера", |ui| {
+                            ui.collapsing("Server Log", |ui| {
                                 for line in self.log.iter().rev() {
                                     ui.label(line);
                                 }

@@ -1,131 +1,130 @@
-# Caber — клиент, фаза 6
+# Caber — Client (Phase 6)
 
-Запустите `caber-client` или дважды щёлкните `caber-client.exe`.
-Интерфейс egui рисуется в буфер окна, доступен также eframe/OpenGL (`CABER_RENDERER=gl`). На Linux поддерживаются
-X11 и Wayland; для выбора файлов нужен работающий XDG Desktop Portal.
-Для чата без устройств откройте `caber-client --no-audio`.
+Run `caber-client` or double-click `caber-client.exe`.
+The egui interface renders directly to the window buffer; eframe/OpenGL is also
+available (`CABER_RENDERER=gl`). On Linux, both X11 and Wayland are supported;
+file dialogs require a running XDG Desktop Portal. For chat without audio devices,
+launch `caber-client --no-audio`.
 
-## Графический клиент
+## Graphical Client
 
-1. Нажмите **Ctrl+K**, укажите адрес и никнейм. При необходимости введите
-   пароль. Введите имя закладки, чтобы сохранить адрес, ник и отпечаток
-   после успешного входа. Пароль остаётся только в памяти подключения.
-2. Откройте публичный `cert.der` либо укажите BLAKE3. Если поле пусто,
-   сравните показанный отпечаток с тем, который администратор передал
-   по независимому каналу. Подтверждение запускает новое подключение.
-   При смене сертификата клиент показывает оба отпечатка.
-3. Дважды щёлкните канал для входа или участника для личного чата.
-   Один щелчок открывает сведения справа. Перетащите границы дерева
-   и чата для изменения размеров. Время в чате указано в UTC.
-4. Нажмите правой кнопкой на канал для подписки, создания подканала,
-   редактирования, удаления или открытия файлов. В меню участника
-   доступны вызов, шёпот, статистика, группы и модерация. Личная
-   громкость в панели сведений сохраняется по UID.
-5. В меню **Сервер** находятся одноразовый ключ привилегий, группы,
-   Power и Needed Power, блокировки и список шёпота. Решение о доступе
-   принимает сервер. Отказы видны в журнале над сведениями.
-6. Значок папки открывает файлы текущего канала и очередь передач.
-   Выберите новый путь для скачивания. Закрытие окна файлов оставляет
-   передачу активной, закрытие вкладки отключает сессию и отменяет задачи.
-7. В **Настройки → Аудио и клавиши** выберите устройства и активацию,
-   затем нажмите **Применить**. Параметры записываются в `audio.toml`
-   рядом с `client.toml`. Для проверки микрофона включите мониторинг
-   в наушниках. Чтобы вернуться к передаче, снимите флажок и снова
-   примените настройки. Мониторинг не включается при следующем запуске.
-8. **Настройки → Identity** позволяет экспортировать ключ, создать новый
-   или открыть существующий. Для смены ключа закройте все вкладки.
-   Выбор действует до выхода; для постоянного запуска с другим файлом
-   передавайте `--identity PATH`.
+1. Press **Ctrl+K** and enter the server address and your nickname. Enter a
+   password if required. Provide a bookmark name to save the address, nickname,
+   and fingerprint after a successful login. Passwords are kept in connection
+   memory only.
+2. Open the public `cert.der` file or enter its BLAKE3 fingerprint. If left blank,
+   compare the displayed fingerprint against the one provided by the administrator
+   over an independent channel. Confirming starts a new connection. If a server's
+   certificate changes, the client displays both fingerprints.
+3. Double-click a channel to join or a participant to open a private chat.
+   Single-clicking displays details in the right panel. Drag the tree and chat
+   borders to resize panels. Chat timestamps are shown in UTC.
+4. Right-click a channel to subscribe, create a subchannel, edit, delete, or open
+   channel files. Right-clicking a participant provides poke, whisper, stats,
+   groups, and moderation actions. Per-user volume in the details panel is saved
+   by UID.
+5. The **Server** menu provides one-time privilege keys, groups, Power and
+   Needed Power settings, bans, and whisper lists. All access decisions are
+   enforced by the server; rejections appear in the log above the details panel.
+6. The folder icon opens the current channel's files and the transfer queue.
+   Choose a new path when downloading. Closing the files window keeps transfers
+   active; closing the server tab disconnects the session and cancels transfers.
+7. In **Settings → Audio & Keys**, select your audio devices and activation mode,
+   then click **Apply**. Settings are saved to `audio.toml` next to `client.toml`.
+   To test your microphone, enable local monitoring with headphones. To resume
+   transmitting, uncheck monitoring and apply again. Monitoring is not persisted
+   across restarts.
+8. **Settings → Identity** lets you export your key, generate a new one, or open
+   an existing key file. Close all tabs before switching keys. Selection applies
+   until exit; to permanently launch with another file, pass `--identity PATH`.
 
-Вкладки позволяют слушать до 16 серверов. Микрофон направляется только
-на выбранный подключённый сервер. Выбор неподключённой вкладки останавливает
-передачу. Для скрытия окна используйте значок трея, когда он доступен.
-В меню трея выберите «Показать Caber» для возврата. На Wayland
-используется сворачивание через композитор; назначенными через портал
-сочетаниями управляет рабочий стол. Закрытие основного окна завершает клиент.
+Tabs let you listen to up to 16 servers simultaneously. The microphone transmits
+only to the currently selected connected server. Selecting a disconnected tab
+stops transmission. Use the system tray icon (when available) to hide the window,
+and choose "Show Caber" in the tray menu to restore it. On Wayland, minimizing is
+handled by the compositor, and portal-registered shortcuts are managed by the
+desktop environment. Closing the main window exits the client.
 
 ```bash
 ./caber-client --gui @home @team
 ./caber-client --gui 127.0.0.1:9987 --cert ./cert.der --nick Merlin
 ```
 
-Для терминального режима передайте `--cli`. При наличии адресов без
-`--gui` сохраняется терминальный режим предыдущей версии.
+Pass `--cli` for terminal mode. Passing addresses without `--gui` preserves the
+legacy terminal mode.
 
-## Подключение из терминала
+## Connecting from the Terminal
 
-Запустите сервер через менеджер. Получите у администратора публичный
-`cert.der` из папки профиля или независимо сверенный BLAKE3 этого файла.
-Файлы `key.der` и `admin.key` для подключения не нужны.
+Start the server through the manager. Obtain the public `cert.der` from the
+profile folder or an independently verified BLAKE3 hash of that file from the
+administrator. `key.der` and `admin.key` are not needed to connect.
 
 ```bash
 ./caber-client 127.0.0.1:9987 --cert ./cert.der --nick Merlin --save home
 ./caber-client @home
 ```
 
-В Windows из `cmd.exe`:
+On Windows from `cmd.exe`:
 
 ```bat
 start "" /wait caber-client.exe 127.0.0.1:9987 --cert cert.der --nick Merlin --save home
 start "" /wait caber-client.exe @home
 ```
 
-Без `--cert` и `--pin` при прямом подключении клиент выводит полученный
-отпечаток и отклоняет соединение **до входа**. Сравните его с результатом
-`b3sum cert.der` на сервере. Для повторного запуска укажите `--pin` и
-64 шестнадцатеричные цифры. Закладка сохраняется после успешного входа.
-При замене сертификата подтвердите новый отпечаток прямым подключением
-и заново сохраните закладку. Для защищённого сервера добавьте `--password`:
-ввод скрыт, пароль не записывается в закладку.
+Without `--cert` or `--pin`, a direct connection prints the received fingerprint
+and rejects the connection **before login**. Compare it with `b3sum cert.der` on
+the server. On subsequent runs, pass `--pin` with the 64 hex digits. Bookmarks are
+saved after a successful login. If the certificate changes, verify the new
+fingerprint with a direct connection and re-save the bookmark. For a
+password-protected server, add `--password`: input is hidden and the password is
+never written to the bookmark.
 
-Имена DNS, IPv4, IPv6 (с портом — `[::1]:9987`); порт по умолчанию 9987.
-Несколько серверов: `./caber-client @home @team`. Первое подключение в
-списке назначено активным. `/servers` показывает номера, `/switch 2`
-выбирает активное. Если первый сервер недоступен, выберите другой вручную.
-Слушать можно все подключения, передавать голос — только в активное.
-`/close` отключает выбранный сервер, `/quit` завершает клиент.
+DNS names, IPv4, and IPv6 (with port: `[::1]:9987`) are supported; the default
+port is 9987. Multiple servers: `./caber-client @home @team`. The first connection
+in the list is active by default. `/servers` lists connection numbers, and
+`/switch 2` selects the active one. If the first server is unreachable, switch
+manually. You can listen to all connections, while voice transmits only to the
+active one. `/close` disconnects the selected server; `/quit` exits the client.
 
-По умолчанию используется постоянная Ed25519 Identity:
-`default.caberid` в `%APPDATA%\Caber` или
-`${XDG_CONFIG_HOME:-~/.config}/caber`. Там же `client.toml`
-с закладками и локальной громкостью по UID. `--identity PATH` выбирает
-существующий файл; `--export-identity PATH` экспортирует в новый файл.
-Это секретный ключ без шифрования. Для двух клиентов на одном сервере
-используйте разные Identity, иначе сервер вернёт Conflict.
+By default, a persistent Ed25519 Identity is used: `default.caberid` in
+`%APPDATA%\Caber` or `${XDG_CONFIG_HOME:-~/.config}/caber`. `client.toml` lives
+in the same directory and stores bookmarks and per-UID local volume.
+`--identity PATH` selects an existing file; `--export-identity PATH` exports to a
+new file. This file is an unencrypted private key. Use separate Identities when
+connecting two clients to the same server, otherwise the server returns `Conflict`.
 
-## Голос и управление
+## Voice and Controls
 
-* `--devices` перечисляет аудиоустройства. Скопируйте полные ID, включая
-  префикс бэкенда, в `--input ID --output ID`. Выбирайте одну подсистему
-  для обоих направлений. `--no-audio` запускает режим чата без устройств.
-* По умолчанию удерживайте F8 для передачи. Заменить клавишу можно через
-  `--ptt F9`. Ctrl+Shift+M переключает микрофон, Ctrl+Shift+D — звук.
-  Альтернативы: `--mode vad`, `--mode continuous`, `--no-denoise`.
-* В Linux используется StatusNotifierItem и глобальные клавиши X11 либо
-  портал GlobalShortcuts на Wayland. Нужна поддержка со стороны окружения.
-  На Windows используются системный трей и регистрация горячих клавиш.
-  Меню позволяет переключать звук, микрофон, активное подключение и выходить.
-  `--no-desktop` отключает трей и системные сочетания.
-* В терминале: `/mode ptt`, `/ptt on`, `/ptt off`, `/mode vad`, `/vad -42`,
-  `/denoise off`, `/mute`, `/deafen`, `/away`. `/monitor on` включает
-  локальную проверку без отправки, `/monitor off` возвращает выбранный
-  режим. Используйте наушники. `/volume 3 65` — 65% для участника
-  с сессией 3; `0` выключает звук, максимум `200`.
-* `/whisper user 3`, `/whisper group 2` или `/whisper channel 4` заменяет
-  текущий маршрут. Дождитесь `OK` и снова нажмите PTT. `/whisper off`
-  возвращает передачу в канал. При переподключении список задаётся заново.
+* `--devices` lists available audio devices. Copy full IDs, including the backend
+  prefix, into `--input ID --output ID`. Use the same audio subsystem for both
+  directions. `--no-audio` starts chat-only mode without opening devices.
+* By default, hold F8 to talk. Rebind with `--ptt F9`. Ctrl+Shift+M toggles the
+  microphone; Ctrl+Shift+D toggles audio output. Alternatives: `--mode vad`,
+  `--mode continuous`, `--no-denoise`.
+* On Linux, StatusNotifierItem is used for the tray along with X11 global hotkeys
+  or the Wayland GlobalShortcuts portal (requires desktop support). On Windows,
+  the native system tray and hotkey registration are used. The tray menu toggles
+  audio, microphone, active connection, and exit. `--no-desktop` disables the tray
+  and global shortcuts.
+* In the terminal: `/mode ptt`, `/ptt on`, `/ptt off`, `/mode vad`, `/vad -42`,
+  `/denoise off`, `/mute`, `/deafen`, `/away`. `/monitor on` enables local mic
+  loopback without transmitting; `/monitor off` restores the previous mode (use
+  headphones). `/volume 3 65` sets 65% volume for session 3 (`0` mutes, max `200`).
+* `/whisper user 3`, `/whisper group 2`, or `/whisper channel 4` replaces the
+  current whisper route. Wait for `OK` and press PTT again. `/whisper off` returns
+  to normal channel transmission. Whisper lists must be re-set after reconnecting.
 
-## Чат, модерация, файлы
+## Chat, Moderation, and Files
 
-Введите `/help` для списка команд. `/list` выводит каналы и доступные
-сессии. Обычная строка — сообщение в канал.
+Type `/help` for the command list. `/list` displays channels and visible sessions.
+A plain line sends a message to the current channel.
 
 ```text
 /join 3
 /subscribe 4
-/msg 2 Личное сообщение
-/server Всем привет
-/poke 2 Готов?
+/msg 2 Private message
+/server Hello everyone
+/poke 2 Ready?
 /info 2
 /status
 /upload /home/me/voice note.opus
@@ -133,42 +132,42 @@ start "" /wait caber-client.exe @home
 /download 1 /home/me/saved.opus
 ```
 
-Для скачивания укажите фактический ID из `/files` и новый локальный путь.
-Одновременно разрешено до четырёх передач. Данные проверяются по размеру
-и BLAKE3 до публикации файла. Путь задаёт получатель, имя сервера не
-используется как локальный путь.
+To download a file, specify its actual ID from `/files` and a new local path.
+Up to four concurrent transfers are allowed. Data is verified by size and BLAKE3
+before a file is published. The recipient chooses the destination path; the
+server-side filename is never used as a local path.
 
-`/key КЛЮЧ` активирует одноразовые привилегии. Команды `/kick`, `/ban`,
-`/bans`, `/unban`, `/talk`, `/move`, `/delete` проверяются сервером.
-Команды с ключами и паролями каналов в интерактивной строке видны на экране.
+`/key KEY` redeems a one-time privilege key. `/kick`, `/ban`, `/bans`, `/unban`,
+`/talk`, `/move`, and `/delete` are validated by the server. Commands containing
+privilege keys or channel passwords are visible in the interactive input line.
 
-## Встраивание и проверки
+## Embedding and Tests
 
-* `caber-transport` — общий для клиента и сервера адаптер Quinn и
-  кадрирование. В клиентской release-сборке нет серверной зависимости.
-* `session::Session` проверяет закреплённый отпечаток и сертификат WebPKI,
-  подписывает challenge с TLS exporter, принимает снимок и изменения.
-  `command` принимает `ClientPacket`; результаты и события приходят через
-  `next`. Частичные чтения выполняет отдельная задача. `State` хранит
-  последние 256 сообщений, каналы, участников, группы и данные списков.
-* `hub::Hub` управляет подключениями. Вызывайте `next()` для событий,
-  `tick()` каждые 10 мс для передачи звука, `shutdown().await` перед
-  остановкой Tokio. При сетевом обрыве повтор с задержкой от 1 до 30 с,
-  максимум восемь повторов. Отказ входа, неверный отпечаток, kick и ban
-  не повторяются. Изменяющие команды не переотправляются автоматически.
-* `media::Media` связывает один `AudioPort` с подключениями. `RunningAudio`
-  живёт на открывшем устройства потоке. Смена поколения, канала, маршрута
-  и PTT инвалидирует накопленные выходные кадры.
-* `files::Transfers` открывает отдельные QUIC-потоки низкого приоритета.
-  Передачу можно прервать отменой задачи; временный файл удаляется при Drop.
+* `caber-transport` is the shared Quinn adapter and framing layer used by both
+  client and server. Release builds of the client have no server dependency.
+* `session::Session` verifies pinned fingerprints and WebPKI certificates, signs
+  the challenge with the TLS exporter, and processes the initial snapshot and
+  incremental updates. `command` accepts a `ClientPacket`; results and events
+  arrive via `next`. Partial reads are handled by a dedicated task. `State` keeps
+  the last 256 messages, channels, members, groups, and list entries.
+* `hub::Hub` manages multiple connections. Call `next()` for events, `tick()`
+  every 10 ms to pump voice transmission, and `shutdown().await` before stopping
+  Tokio. On network disconnects, reconnects back off from 1 s to 30 s for up to
+  eight attempts. Login rejections, fingerprint mismatches, kicks, and bans are
+  not retried. Mutating commands are not automatically resent.
+* `media::Media` connects a single `AudioPort` to active sessions. `RunningAudio`
+  lives on the thread that opened the audio devices. Changing generation, channel,
+  route, or PTT state invalidates buffered outbound frames.
+* `files::Transfers` opens separate low-priority QUIC streams. Transfers can be
+  aborted by cancelling the task; temporary files are removed on Drop.
 
-Из корня workspace (зависимости сборки указаны в `AUDIO.md`):
+From the workspace root (build dependencies are listed in `AUDIO.md`):
 
 ```bash
 cargo build --locked --release -p caber-client
 cargo test --locked -p caber-client --test live
 ```
 
-Тесты поднимают сервер на loopback со случайным портом и проверяют
-вход, отказ входа, приватный чат, канал и шёпот с настоящим Opus,
-передачу файлов, kick, две вкладки, рестарт и освобождение UID.
+The live tests spin up a server on loopback with a random port and verify login,
+login rejection, private chat, channel and whisper voice with real Opus, file
+transfers, kicks, dual tabs, server restart, and UID release.

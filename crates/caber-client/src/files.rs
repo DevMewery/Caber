@@ -20,7 +20,7 @@ impl Transfers {
         timeout(IDLE, wire::write(&mut send, &request)).await??;
         match timeout(IDLE, wire::read(&mut recv)).await?? {
             T::Ready(info) => Ok((send, recv, info)),
-            other => bail!("Передача отклонена: {other:?}"),
+            other => bail!("Transfer rejected: {other:?}"),
         }
     }
     pub async fn upload(
@@ -32,9 +32,9 @@ impl Transfers {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .context("Неверное имя")?
+            .context("Invalid file name")?
             .to_owned();
-        ensure!(tokio::fs::metadata(path).await?.is_file(), "Не файл");
+        ensure!(tokio::fs::metadata(path).await?.is_file(), "Not a file");
         let mut file = File::open(path).await?;
         let size = file.metadata().await?.len();
         let mut buf = vec![0; CHUNK];
@@ -58,7 +58,7 @@ impl Transfers {
             .await?;
         ensure!(
             info.name == name && info.size == size && info.blake3 == blake3,
-            "Сервер изменил метаданные"
+            "Server modified metadata"
         );
         left = size;
         while left != 0 {
@@ -70,7 +70,7 @@ impl Transfers {
         }
         send.finish()?;
         let reply = timeout(IDLE, wire::read::<T>(&mut recv)).await??;
-        ensure!(reply == T::Complete, "Ошибка загрузки: {reply:?}");
+        ensure!(reply == T::Complete, "Upload failed: {reply:?}");
         Ok(info)
     }
     pub async fn download(
@@ -80,7 +80,7 @@ impl Transfers {
         dest: &Path,
         progress: impl Fn(u64, u64),
     ) -> Result<()> {
-        ensure!(!dest.try_exists()?, "Файл уже существует");
+        ensure!(!dest.try_exists()?, "File already exists");
         let dir = dest
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -93,7 +93,7 @@ impl Transfers {
                 file: expected.id,
             })
             .await?;
-        ensure!(&info == expected, "Файл изменился, обновите список");
+        ensure!(&info == expected, "File changed, refresh the list");
         let mut hash = blake3::Hasher::new();
         let mut buf = vec![0; CHUNK];
         let mut left = info.size;
@@ -107,11 +107,11 @@ impl Transfers {
         }
         ensure!(
             timeout(IDLE, recv.read(&mut buf[..1])).await??.is_none(),
-            "Избыточные данные"
+            "Unexpected trailing data"
         );
         ensure!(
             *hash.finalize().as_bytes() == info.blake3,
-            "BLAKE3 не совпадает"
+            "BLAKE3 checksum mismatch"
         );
         file.flush().await?;
         file.sync_all().await?;

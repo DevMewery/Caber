@@ -251,7 +251,7 @@ async fn live_quic_clients_and_admin_shutdown() -> Result<()> {
             (header, silence.as_slice())
         );
 
-        let text = "Привет из лобби!";
+        let text = "Hello from the lobby!";
         guest
             .command(
                 ClientPacket::Message(Chat::Channel(LOBBY), text.into()),

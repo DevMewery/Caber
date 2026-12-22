@@ -64,10 +64,10 @@ impl Admin {
         send: &mut dyn FnMut(ClientPacket),
     ) -> bool {
         let title = match self {
-            Self::Channel(f) if f.create => "Новый канал",
-            Self::Channel(_) => "Настройки канала",
-            Self::Groups(_) => "Группы и права",
-            Self::Bans(_) => "Блокировки",
+            Self::Channel(f) if f.create => "New Channel",
+            Self::Channel(_) => "Channel Settings",
+            Self::Groups(_) => "Groups & Permissions",
+            Self::Bans(_) => "Bans",
         };
         let mut open = true;
         let mut close = false;
@@ -84,23 +84,19 @@ impl Admin {
                             *editor = None;
                         }
                     } else {
-                        if super::primary(ui, "Создать группу") {
+                        if super::primary(ui, "Create Group") {
                             *editor = Some(Box::new(GroupForm::new(s, None)));
                         }
                         for g in s.groups.values() {
                             ui.separator();
                             ui.horizontal_wrapped(|ui| {
                                 if ui
-                                    .button(if g.id == ADMIN {
-                                        "Просмотр"
-                                    } else {
-                                        "Изменить"
-                                    })
+                                    .button(if g.id == ADMIN { "View" } else { "Edit" })
                                     .clicked()
                                 {
                                     *editor = Some(Box::new(GroupForm::new(s, Some(g))));
                                 }
-                                ui.strong(format!("{} · №{}", g.name, g.id));
+                                ui.strong(format!("{} · #{}", g.name, g.id));
                                 ui.weak(scope_name(s, &g.scope));
                             });
                         }
@@ -139,14 +135,14 @@ fn valid_name(name: &str) -> bool {
 
 fn channel_name(s: &State, id: u32) -> String {
     s.channels.get(&id).map_or_else(
-        || format!("Нет канала №{id}"),
-        |c| format!("{} · №{id}", c.name),
+        || format!("Missing channel #{id}"),
+        |c| format!("{} · #{id}", c.name),
     )
 }
 
 fn scope_name(s: &State, scope: &Scope) -> String {
     match scope {
-        Scope::Server => "Весь сервер".into(),
+        Scope::Server => "Entire server".into(),
         Scope::Channel(id) => channel_name(s, *id),
     }
 }
@@ -158,10 +154,10 @@ fn confirm(ui: &mut Ui, asking: &mut bool, question: &str, action: &str) -> bool
     }
     error(ui, question);
     ui.horizontal(|ui| {
-        if ui.button("Нет").clicked() {
+        if ui.button("No").clicked() {
             *asking = false;
         }
-        ui.button(format!("Да, {}", action.to_lowercase()))
+        ui.button(format!("Yes, {}", action.to_lowercase()))
             .clicked()
     })
     .inner
@@ -169,38 +165,38 @@ fn confirm(ui: &mut Ui, asking: &mut bool, question: &str, action: &str) -> bool
 
 fn permissions(ui: &mut Ui, rights: &mut Permissions, group: bool, lobby: bool) {
     use Permission::*;
-    super::section(ui, "Права доступа");
+    super::section(ui, "Permissions");
     ui.label(if group {
-        "Галочка выдаёт право даже при силе 0. Защита задаёт минимальную силу для действий над участником."
+        "Checking the box grants the permission even at power 0. Guard sets the minimum power required to act on a member."
     } else {
-        "Порог — минимальная сила права для действия в канале. При нуле само право всё равно требуется."
+        "Threshold is the minimum permission power required in this channel. At 0, the permission itself is still required."
     });
     ui.add_space(4.);
     egui::Grid::new("permissions")
         .spacing([16., 4.])
         .striped(true)
         .show(ui, |ui| {
-            ui.strong("Действие");
+            ui.strong("Action");
             if group {
-                ui.strong("Выдать");
-                ui.strong("Сила");
+                ui.strong("Grant");
+                ui.strong("Power");
             }
-            ui.strong(if group { "Защита" } else { "Порог" });
+            ui.strong(if group { "Guard" } else { "Threshold" });
             ui.end_row();
             for (key, label) in [
-                (Join, "Вход"),
-                (Subscribe, "Подписка"),
-                (Talk, "Разговор"),
-                (GrantTalkPower, "Выдача слова"),
-                (Move, "Перемещение"),
-                (KickChannel, "Исключение из канала"),
-                (KickServer, "Исключение с сервера"),
-                (Ban, "Блокировка"),
-                (Poke, "Сигнал участнику"),
-                (FileUpload, "Загрузка на сервер"),
-                (FileDownload, "Скачивание"),
-                (ChannelModify, "Изменение каналов"),
-                (PermissionsModify, "Управление правами"),
+                (Join, "Join"),
+                (Subscribe, "Subscribe"),
+                (Talk, "Talk"),
+                (GrantTalkPower, "Grant talk power"),
+                (Move, "Move"),
+                (KickChannel, "Kick from channel"),
+                (KickServer, "Kick from server"),
+                (Ban, "Ban"),
+                (Poke, "Poke member"),
+                (FileUpload, "Upload files"),
+                (FileDownload, "Download files"),
+                (ChannelModify, "Modify channels"),
+                (PermissionsModify, "Manage permissions"),
             ] {
                 ui.label(label);
                 if group {
@@ -254,26 +250,26 @@ impl ChannelForm {
         if (!self.create && self.original.is_none())
             || self.original.as_ref() != s.channels.get(&c.id)
         {
-            error(ui, "Список каналов изменился. Откройте настройки заново.");
-            return ui.button("Закрыть").clicked();
+            error(ui, "Channel list changed. Reopen settings.");
+            return ui.button("Close").clicked();
         }
         let lobby = c.id == LOBBY;
         let children = s.channels.values().any(|child| child.parent == Some(c.id));
         let occupied = s.members.values().any(|m| m.channel == c.id);
-        ui.label("Название");
+        ui.label("Name");
         ui.text_edit_singleline(&mut c.name);
-        ui.label("Тема");
+        ui.label("Topic");
         ui.add(egui::TextEdit::multiline(&mut c.topic).desired_rows(2));
         ui.horizontal_wrapped(|ui| {
-            ui.label("Родитель");
+            ui.label("Parent");
             ui.add_enabled_ui(!lobby, |ui| {
                 ComboBox::from_id_salt("parent")
                     .selected_text(
                         c.parent
-                            .map_or_else(|| "Верхний уровень".into(), |id| channel_name(s, id)),
+                            .map_or_else(|| "Top level".into(), |id| channel_name(s, id)),
                     )
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut c.parent, None, "Верхний уровень");
+                        ui.selectable_value(&mut c.parent, None, "Top level");
                         for &id in s.channels.keys() {
                             if valid_parent(s, c.id, Some(id)) {
                                 ui.selectable_value(&mut c.parent, Some(id), channel_name(s, id));
@@ -281,32 +277,32 @@ impl ChannelForm {
                         }
                     });
             });
-            ui.label("Порядок");
+            ui.label("Order");
             ui.add(DragValue::new(&mut c.order));
         });
         ui.add_enabled_ui(!lobby && !children, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut c.lifetime, Lifetime::Permanent, "Постоянный");
-                ui.radio_value(&mut c.lifetime, Lifetime::SemiPermanent, "До перезапуска");
-                ui.radio_value(&mut c.lifetime, Lifetime::Temporary, "Пока есть участники");
+                ui.radio_value(&mut c.lifetime, Lifetime::Permanent, "Permanent");
+                ui.radio_value(&mut c.lifetime, Lifetime::SemiPermanent, "Semi-permanent");
+                ui.radio_value(&mut c.lifetime, Lifetime::Temporary, "Temporary");
             });
         });
         if children {
-            ui.small("У канала с подканалами нельзя изменить срок действия.");
+            ui.small("Cannot change lifetime of a channel with subchannels.");
         }
         ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut c.profile, Profile::Voice, "Речь");
-            ui.radio_value(&mut c.profile, Profile::Music, "Музыка");
+            ui.radio_value(&mut c.profile, Profile::Voice, "Voice");
+            ui.radio_value(&mut c.profile, Profile::Music, "Music");
             ui.add(
                 DragValue::new(&mut c.bitrate_kbps)
                     .range(8..=510)
-                    .suffix(" кбит/с"),
+                    .suffix(" kbps"),
             );
         });
         if !lobby {
             ui.horizontal(|ui| {
                 let mut limited = c.slots.is_some();
-                if ui.checkbox(&mut limited, "Ограничить число мест").changed() {
+                if ui.checkbox(&mut limited, "Limit slots").changed() {
                     c.slots = limited.then_some(10);
                 }
                 if let Some(slots) = &mut c.slots {
@@ -314,24 +310,21 @@ impl ChannelForm {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label("Пароль");
+                ui.label("Password");
                 ui.radio_value(
                     &mut self.password,
                     PasswordChange::Keep,
                     if c.locked {
-                        "Сохранить текущий"
+                        "Keep current"
                     } else {
-                        "Без пароля"
+                        "No password"
                     },
                 );
                 if c.locked {
-                    ui.radio_value(&mut self.password, PasswordChange::Remove, "Убрать");
+                    ui.radio_value(&mut self.password, PasswordChange::Remove, "Remove");
                 }
                 if ui
-                    .radio(
-                        matches!(self.password, PasswordChange::Set(_)),
-                        "Задать новый",
-                    )
+                    .radio(matches!(self.password, PasswordChange::Set(_)), "Set new")
                     .clicked()
                 {
                     self.password = PasswordChange::Set(String::new());
@@ -341,7 +334,7 @@ impl ChannelForm {
                 ui.add(egui::TextEdit::singleline(p).password(true));
             }
         }
-        ui.collapsing("Пороги прав", |ui| {
+        ui.collapsing("Permission Thresholds", |ui| {
             permissions(ui, &mut c.thresholds, false, lobby)
         });
         let parent = c.parent.and_then(|id| s.channels.get(&id));
@@ -349,21 +342,21 @@ impl ChannelForm {
             .iter()
             .any(|tag| c.name.starts_with(tag));
         let problem = if !valid_name(&c.name) {
-            Some("Введите название без управляющих символов, до 128 байт.")
+            Some("Enter a name without control characters, up to 128 bytes.")
         } else if c.topic.len() > 4096 {
-            Some("Тема длиннее 4096 байт.")
+            Some("Topic exceeds 4096 bytes.")
         } else if matches!(&self.password,PasswordChange::Set(p) if p.is_empty() || p.len()>256) {
-            Some("Введите пароль длиной от 1 до 256 байт.")
+            Some("Enter a password between 1 and 256 bytes.")
         } else if !valid_parent(s, c.id, c.parent) {
-            Some("Выберите существующий родительский канал без циклов.")
+            Some("Choose an existing parent channel without cycles.")
         } else if parent.is_some_and(|p| match p.lifetime {
             Lifetime::Permanent => false,
             Lifetime::SemiPermanent => c.lifetime == Lifetime::Permanent,
             Lifetime::Temporary => c.lifetime != Lifetime::Temporary,
         }) {
-            Some("Подканал не может существовать дольше родителя.")
+            Some("A subchannel cannot outlive its parent.")
         } else if spacer && (lobby || occupied || c.lifetime == Lifetime::Temporary) {
-            Some("Разделитель не может быть входным, занятым или временным каналом.")
+            Some("A spacer cannot be the lobby, occupied, or temporary.")
         } else {
             None
         };
@@ -376,11 +369,7 @@ impl ChannelForm {
                 if ui
                     .add_enabled(
                         problem.is_none() && !self.deleting,
-                        egui::Button::new(if self.create {
-                            "Создать"
-                        } else {
-                            "Сохранить"
-                        }),
+                        egui::Button::new(if self.create { "Create" } else { "Save" }),
                     )
                     .clicked()
                 {
@@ -391,7 +380,7 @@ impl ChannelForm {
                     });
                     return true;
                 }
-                ui.button("Отмена").clicked()
+                ui.button("Cancel").clicked()
             })
             .inner
         {
@@ -400,12 +389,12 @@ impl ChannelForm {
         if !self.create && !lobby {
             if children || occupied {
                 self.deleting = false;
-                ui.small("Для удаления освободите канал и переместите его подканалы.");
+                ui.small("Empty the channel and move its subchannels before deleting.");
             } else if confirm(
                 ui,
                 &mut self.deleting,
-                "Удалить канал вместе с его файлами и группами?",
-                "Удалить канал",
+                "Delete channel along with its files and groups?",
+                "Delete channel",
             ) {
                 send(ClientPacket::DeleteChannel(c.id));
                 return true;
@@ -425,7 +414,7 @@ pub(super) struct GroupForm {
 
 fn read_icon(path: &std::path::Path) -> Result<Vec<u8>, String> {
     let mut reader =
-        image::ImageReader::open(path).map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        image::ImageReader::open(path).map_err(|e| format!("Failed to open file: {e}"))?;
     reader.set_format(image::ImageFormat::Png);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(4096);
@@ -434,7 +423,7 @@ fn read_icon(path: &std::path::Path) -> Result<Vec<u8>, String> {
     reader.limits(limits);
     let image = reader
         .decode()
-        .map_err(|e| format!("Нужен PNG до 4096 × 4096: {e}"))?;
+        .map_err(|e| format!("Expected a PNG up to 4096 × 4096: {e}"))?;
     Ok(image
         .resize_exact(16, 16, image::imageops::FilterType::Lanczos3)
         .into_rgba8()
@@ -467,7 +456,7 @@ impl GroupForm {
 
     fn icon(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.label("Значок 16 × 16");
+            ui.label("Icon 16 × 16");
             if let Some(bytes) = self.group.icon.as_ref().filter(|v| v.len() == 1024) {
                 let texture = self.preview.get_or_insert_with(|| {
                     ui.ctx().load_texture(
@@ -477,13 +466,13 @@ impl GroupForm {
                     )
                 });
                 ui.image((texture.id(), egui::vec2(32., 32.)));
-                if ui.button("Убрать значок").clicked() {
+                if ui.button("Remove icon").clicked() {
                     self.group.icon = None;
                     self.preview = None;
                     self.icon_error = None;
                 }
             }
-            if ui.button("Выбрать PNG…").clicked() {
+            if ui.button("Choose PNG…").clicked() {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("PNG", &["png"])
                     .pick_file()
@@ -508,17 +497,17 @@ impl GroupForm {
         let id = self.group.id;
         let create = self.original.is_none();
         if self.original.as_ref() != s.groups.get(&id) {
-            error(ui, "Группа изменилась на сервере. Откройте её заново.");
-            return ui.button("К списку").clicked();
+            error(ui, "Group changed on the server. Reopen it.");
+            return ui.button("Back to list").clicked();
         }
         ui.add_enabled_ui(id != ADMIN, |ui| {
-            ui.label("Название группы");
+            ui.label("Group name");
             ui.text_edit_singleline(&mut self.group.name);
             ui.add_enabled_ui(create, |ui| {
-                ComboBox::from_label("Область действия")
+                ComboBox::from_label("Scope")
                     .selected_text(scope_name(s, &self.group.scope))
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.group.scope, Scope::Server, "Весь сервер");
+                        ui.selectable_value(&mut self.group.scope, Scope::Server, "Entire server");
                         for &room in s.channels.keys() {
                             ui.selectable_value(
                                 &mut self.group.scope,
@@ -532,35 +521,32 @@ impl GroupForm {
             permissions(ui, &mut self.group.permissions, true, false);
         });
         if !create && id != GUEST {
-            ui.collapsing(
-                "Участники в сети · изменения применяются сразу",
-                |ui| {
-                    for member in s.members.values() {
-                        let mut enabled = member.groups.contains(&id);
-                        if ui
-                            .checkbox(
-                                &mut enabled,
-                                format!("{} · №{}", member.nick, member.session),
-                            )
-                            .on_hover_text(member.uid.to_string())
-                            .changed()
-                        {
-                            send(ClientPacket::SetMembership {
-                                uid: member.uid,
-                                group: id,
-                                enabled,
-                            });
-                        }
+            ui.collapsing("Online members · changes apply immediately", |ui| {
+                for member in s.members.values() {
+                    let mut enabled = member.groups.contains(&id);
+                    if ui
+                        .checkbox(
+                            &mut enabled,
+                            format!("{} · #{}", member.nick, member.session),
+                        )
+                        .on_hover_text(member.uid.to_string())
+                        .changed()
+                    {
+                        send(ClientPacket::SetMembership {
+                            uid: member.uid,
+                            group: id,
+                            enabled,
+                        });
                     }
-                },
-            );
+                }
+            });
         }
         let problem = if !valid_name(&self.group.name) {
-            Some("Введите название без управляющих символов, до 128 байт.")
+            Some("Enter a name without control characters, up to 128 bytes.")
         } else if id == GUEST && self.group.permissions.power(Permission::Join).is_none() {
-            Some("Гостям необходимо право входа.")
+            Some("Guests must have the Join permission.")
         } else if matches!(self.group.scope,Scope::Channel(c) if !s.channels.contains_key(&c)) {
-            Some("Указанный канал удалён.")
+            Some("The selected channel was deleted.")
         } else {
             None
         };
@@ -574,18 +560,14 @@ impl GroupForm {
                     && ui
                         .add_enabled(
                             problem.is_none() && !self.deleting,
-                            egui::Button::new(if create {
-                                "Создать"
-                            } else {
-                                "Сохранить"
-                            }),
+                            egui::Button::new(if create { "Create" } else { "Save" }),
                         )
                         .clicked()
                 {
                     send(ClientPacket::SaveGroup(self.group.clone()));
                     return true;
                 }
-                ui.button("К списку без сохранения").clicked()
+                ui.button("Back without saving").clicked()
             })
             .inner
         {
@@ -597,8 +579,8 @@ impl GroupForm {
             && confirm(
                 ui,
                 &mut self.deleting,
-                "Удалить группу у всех участников?",
-                "Удалить группу",
+                "Remove group from all members?",
+                "Delete group",
             )
         {
             send(ClientPacket::DeleteGroup(id));
@@ -654,7 +636,7 @@ impl BanForm {
             .then(|| {
                 blake3::Hash::from_hex(self.uid.trim())
                     .map(|h| Uid(*h.as_bytes()))
-                    .map_err(|_| "UID должен состоять из 64 шестнадцатеричных цифр.")
+                    .map_err(|_| "UID must be 64 hexadecimal digits.")
             })
             .transpose()?;
         let ip = (!self.ip.trim().is_empty())
@@ -662,17 +644,17 @@ impl BanForm {
                 self.ip
                     .trim()
                     .parse()
-                    .map_err(|_| "Введите IPv4 или IPv6 без порта.")
+                    .map_err(|_| "Enter an IPv4 or IPv6 address without a port.")
             })
             .transpose()?;
         let target = match (uid, ip) {
             (Some(u), Some(ip)) => BanTarget::Both(u, ip),
             (Some(u), None) => BanTarget::User(u),
             (None, Some(ip)) => BanTarget::Ip(ip),
-            (None, None) => return Err("Укажите UID или IP-адрес."),
+            (None, None) => return Err("Specify a UID or IP address."),
         };
         if self.reason.len() > 512 {
-            return Err("Причина длиннее 512 байт.");
+            return Err("Reason exceeds 512 bytes.");
         }
         Ok(Ban {
             target,
@@ -684,39 +666,36 @@ impl BanForm {
     fn show(&mut self, ui: &mut Ui, s: &State, send: &mut dyn FnMut(ClientPacket)) {
         let top = ui.next_widget_position();
         if let Some((id, old)) = &self.editing {
-            ui.strong(format!("Замена блокировки №{id}"));
-            ui.small("Сначала создайте новую запись, затем подтвердите снятие прежней.");
+            ui.strong(format!("Replacing ban #{id}"));
+            ui.small("Create the new entry first, then confirm removing the previous one.");
             if let Some((previous_max, new)) = &self.replacement {
                 if s.bans.get(id) == Some(old)
                     && s.bans.iter().any(|(n, b)| {
                         n > previous_max && b == new && b.expires_unix_s.is_none_or(|t| t > now())
                     })
                 {
-                    if ui
-                        .button(format!("Снять прежнюю блокировку №{id}"))
-                        .clicked()
-                    {
+                    if ui.button(format!("Remove previous ban #{id}")).clicked() {
                         send(ClientPacket::Unban(*id));
                         send(ClientPacket::ListBans);
                         *self = Self::default();
                         return;
                     }
                 } else {
-                    ui.label("Обе записи пока не подтверждены. Обновите список и проверьте ответ сервера.");
+                    ui.label("Both entries are not yet confirmed. Refresh the list and check the server response.");
                 }
             }
         } else {
-            ui.strong("Новая блокировка");
+            ui.strong("New Ban");
         }
         if self.replacement.is_none() {
             ComboBox::from_id_salt("member")
-                .selected_text("Выбрать UID участника")
+                .selected_text("Select member UID")
                 .show_ui(ui, |ui| {
                     for m in s.members.values().filter(|m| m.session != s.session) {
                         ui.selectable_value(
                             &mut self.uid,
                             m.uid.to_string(),
-                            format!("{} · №{}", m.nick, m.session),
+                            format!("{} · #{}", m.nick, m.session),
                         );
                     }
                 });
@@ -725,18 +704,18 @@ impl BanForm {
                     .hint_text("UID")
                     .desired_width(f32::INFINITY),
             );
-            ui.add(egui::TextEdit::singleline(&mut self.ip).hint_text("IP-адрес"));
-            ui.small("Если заполнены оба поля, достаточно совпадения UID или IP.");
-            ui.add(egui::TextEdit::singleline(&mut self.reason).hint_text("Причина"));
+            ui.add(egui::TextEdit::singleline(&mut self.ip).hint_text("IP address"));
+            ui.small("If both fields are filled, matching either UID or IP is sufficient.");
+            ui.add(egui::TextEdit::singleline(&mut self.reason).hint_text("Reason"));
             ui.horizontal_wrapped(|ui| {
-                ui.label("Срок с текущего момента");
-                ui.add(DragValue::new(&mut self.minutes).suffix(" мин"));
-                ui.label("0 — бессрочно");
+                ui.label("Duration from now");
+                ui.add(DragValue::new(&mut self.minutes).suffix(" min"));
+                ui.label("0 — permanent");
             });
             match self.build() {
                 Err(msg) => error(ui, msg),
                 Ok(ban) => {
-                    if ui.button("Создать блокировку").clicked() {
+                    if ui.button("Create ban").clicked() {
                         send(ClientPacket::Ban(ban.clone()));
                         send(ClientPacket::ListBans);
                         if self.editing.is_some() {
@@ -750,14 +729,13 @@ impl BanForm {
                 }
             }
         }
-        if self.editing.is_some() && ui.button("Завершить без снятия прежней").clicked()
-        {
+        if self.editing.is_some() && ui.button("Finish without removing previous").clicked() {
             *self = Self::default();
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ui.strong("Активные блокировки");
-            if ui.button("Обновить").clicked() {
+            ui.strong("Active Bans");
+            if ui.button("Refresh").clicked() {
                 self.removing = None;
                 send(ClientPacket::ListBans);
             }
@@ -771,10 +749,10 @@ impl BanForm {
         {
             ui.separator();
             let duration = b.expires_unix_s.map_or_else(
-                || "бессрочно".into(),
-                |t| format!("осталось {} мин.", (t - time).div_ceil(60)),
+                || "permanent".into(),
+                |t| format!("{} min left", (t - time).div_ceil(60)),
             );
-            ui.strong(format!("№{id} · {duration}"));
+            ui.strong(format!("#{id} · {duration}"));
             if let BanTarget::User(u) | BanTarget::Both(u, _) = b.target {
                 ui.label(format!("UID: {u}"));
             }
@@ -786,7 +764,7 @@ impl BanForm {
             }
             if self.editing.is_none() {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Изменить").clicked() {
+                    if ui.button("Edit").clicked() {
                         *self = Self::edit(id, b);
                         ui.scroll_to_rect(egui::Rect::from_pos(top), Some(egui::Align::TOP));
                     }
@@ -795,15 +773,15 @@ impl BanForm {
                         .as_ref()
                         .is_some_and(|(n, old)| *n == id && old == b)
                     {
-                        if ui.button("Подтвердить снятие").clicked() {
+                        if ui.button("Confirm removal").clicked() {
                             send(ClientPacket::Unban(id));
                             send(ClientPacket::ListBans);
                             self.removing = None;
                         }
-                        if ui.button("Отмена").clicked() {
+                        if ui.button("Cancel").clicked() {
                             self.removing = None;
                         }
-                    } else if ui.button("Снять").clicked() {
+                    } else if ui.button("Remove").clicked() {
                         self.removing = Some((id, b.clone()));
                     }
                 });

@@ -55,6 +55,9 @@ pub fn identity(paths: &Paths, custom: Option<&Path>) -> Result<Identity> {
 
 pub fn fingerprint(path: &Path) -> Result<String> {
     let meta = fs::metadata(path)?;
-    ensure!(meta.is_file() && meta.len() <= 65536, "Нужен файл cert.der");
+    ensure!(
+        meta.is_file() && meta.len() <= 65536,
+        "Expected a cert.der file"
+    );
     Ok(blake3::hash(&fs::read(path)?).to_hex().to_string())
 }

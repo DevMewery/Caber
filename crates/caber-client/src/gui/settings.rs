@@ -38,7 +38,7 @@ impl Devices {
     }
 
     fn picker(&self, ui: &mut egui::Ui, label: &str, selected: &mut Option<String>, input: bool) {
-        let default = "По умолчанию";
+        let default = "Default";
         let name = |d: &DeviceInfo| format!("{} ({})", d.name, d.id.host().name());
         let current = match selected {
             None => default.to_owned(),
@@ -47,7 +47,7 @@ impl Devices {
                 .iter()
                 .find(|d| d.id.to_string() == *id)
                 .map(name)
-                .unwrap_or_else(|| format!("Недоступно: {id}")),
+                .unwrap_or_else(|| format!("Unavailable: {id}")),
         };
         ui.label(label);
         egui::ComboBox::from_id_salt(label)
@@ -125,26 +125,26 @@ impl Settings {
                 .as_deref()
                 .map(str::parse)
                 .transpose()
-                .context("Неверный идентификатор микрофона")?,
+                .context("Invalid microphone ID")?,
             output_id: self
                 .output
                 .as_deref()
                 .map(str::parse)
                 .transpose()
-                .context("Неверный идентификатор выхода")?,
+                .context("Invalid output device ID")?,
         };
         if let (Some(input), Some(output)) = (&options.input_id, &options.output_id) {
             ensure!(
                 input.host() == output.host(),
-                "Выберите устройства одной аудиосистемы или оставьте одно по умолчанию."
+                "Select devices from the same audio host or leave one on Default."
             );
         }
         Ok(options)
     }
 
     pub(super) fn start(&self) -> Result<(RunningAudio, Media)> {
-        let (running, port) = worker::start(&self.options()?, Profile::Voice, 64)
-            .context("Не удалось запустить аудио")?;
+        let (running, port) =
+            worker::start(&self.options()?, Profile::Voice, 64).context("Failed to start audio")?;
         let mut media = Media::new(port);
         let capture = &mut media.controls.capture;
         capture.activation = match self.mode {
@@ -169,72 +169,72 @@ impl Settings {
         metrics: Option<(f32, u64, u64)>,
     ) -> bool {
         let mut apply = false;
-        egui::Window::new("Настройки звука")
+        egui::Window::new("Audio Settings")
             .open(open)
             .default_width(460.0)
             .default_height(520.0)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.strong("Аудиоустройства");
+                ui.strong("Audio Devices");
                 let scan = self.devices.get_or_insert_with(|| Devices::scan(ctx.clone()));
                 if let Some(list) = scan.get() {
-                    list.picker(ui, "Микрофон", &mut self.input, true);
-                    list.picker(ui, "Устройство вывода", &mut self.output, false);
+                    list.picker(ui, "Microphone", &mut self.input, true);
+                    list.picker(ui, "Output device", &mut self.output, false);
                     if !list.errors.is_empty() {
-                        ui.collapsing("Ошибки поиска устройств", |ui| {
+                        ui.collapsing("Device scan errors", |ui| {
                             for error in &list.errors {
                                 ui.label(error);
                             }
                         });
                     }
-                    if ui.button("Обновить список").clicked() {
+                    if ui.button("Refresh list").clicked() {
                         *scan = Devices::scan(ctx.clone());
                     }
                 } else {
-                    ui.label("Поиск аудиоустройств…");
+                    ui.label("Scanning audio devices…");
                 }
-                super::section(ui, "Передача голоса");
+                super::section(ui, "Voice Transmission");
                 ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(&mut self.mode, Mode::Ptt, "По клавише (PTT)");
-                    ui.radio_value(&mut self.mode, Mode::Vad, "По голосу (VAD)");
-                    ui.radio_value(&mut self.mode, Mode::Continuous, "Постоянно");
+                    ui.radio_value(&mut self.mode, Mode::Ptt, "Push-to-Talk (PTT)");
+                    ui.radio_value(&mut self.mode, Mode::Vad, "Voice Activity (VAD)");
+                    ui.radio_value(&mut self.mode, Mode::Continuous, "Continuous");
                 });
                 ui.add_enabled(self.mode == Mode::Vad,
                     egui::Slider::new(&mut self.threshold, -80.0..=-5.0)
-                        .text("Порог VAD").suffix(" dBFS").fixed_decimals(0));
-                ui.checkbox(&mut self.denoise, "Шумоподавление RNNoise");
+                        .text("VAD threshold").suffix(" dBFS").fixed_decimals(0));
+                ui.checkbox(&mut self.denoise, "RNNoise noise suppression");
                 ui.horizontal(|ui| {
-                    ui.label("Глобальная клавиша PTT");
+                    ui.label("Global PTT key");
                     ui.add(egui::TextEdit::singleline(&mut self.ptt).desired_width(140.0).hint_text("F8"));
                 });
                 if cfg!(target_os="linux") && std::env::var_os("WAYLAND_DISPLAY").is_some(){
-                    ui.weak("Wayland: при первом запуске сочетание запрашивается через портал. Меняйте уже назначенную клавишу в настройках рабочего стола.");
+                    ui.weak("Wayland: the shortcut is requested via the portal on first launch. Change an already bound key in your desktop settings.");
                 }else{
-                    ui.colored_label(super::DIM, "Новая клавиша заработает после перезапуска приложения.");
+                    ui.colored_label(super::DIM, "The new key will take effect after restarting the app.");
                 }
-                super::section(ui, "Проверка микрофона");
+                super::section(ui, "Microphone Test");
                 if let Some((db, errors, dropped)) = metrics {
                     ui.add(egui::ProgressBar::new(((db + 80.0) / 80.0).clamp(0.0, 1.0))
                         .text(format!("{db:.1} dBFS")));
-                    ui.weak(format!("Ошибки: {errors}   Пропущено: {dropped}"));
+                    ui.weak(format!("Errors: {errors}   Dropped: {dropped}"));
                     ctx.request_repaint_after(std::time::Duration::from_millis(80));
                 } else {
-                    ui.weak("Нет данных об уровне сигнала");
+                    ui.weak("No signal level data");
                 }
-                ui.checkbox(&mut self.monitor, "Слышать себя вместо передачи на сервер");
-                ui.colored_label(super::DIM, "Для проверки наденьте наушники и нажмите «Применить». Режим проверки не сохраняется.");
+                ui.checkbox(&mut self.monitor, "Hear yourself instead of transmitting to server");
+                ui.colored_label(super::DIM, "Put on headphones and click Apply to test. Monitor mode is not saved.");
                 ui.separator();
                 let key = self.ptt.trim().parse::<HotKey>();
                 let error = match key {
-                    Err(_) => Some("Укажите клавишу, например F8 или Ctrl+F8.".to_owned()),
+                    Err(_) => Some("Enter a key, e.g. F8 or Ctrl+F8.".to_owned()),
                     Ok(key) if ["Ctrl+Shift+M", "Ctrl+Shift+D"].iter()
                         .any(|s| s.parse::<HotKey>().ok() == Some(key)) =>
-                        Some("Это сочетание уже занято управлением звуком.".to_owned()),
+                        Some("This shortcut is already used for audio controls.".to_owned()),
                     Ok(_) => self.options().err().map(|e| e.to_string()),
                 };
                 if let Some(error) = error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
-                } else if super::primary(ui, "Применить") {
+                } else if super::primary(ui, "Apply") {
                     self.ptt = self.ptt.trim().to_owned();
                     apply = true;
                 }

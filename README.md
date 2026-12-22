@@ -2,7 +2,7 @@
 
 # Caber
 
-**Голосовая связь для команд на собственном сервере**
+**Self-hosted voice communication for teams**
 
 [![CI](https://github.com/DevMewery/Caber/actions/workflows/ci.yml/badge.svg)](https://github.com/DevMewery/Caber/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-2024-333642?style=flat-square&logo=rust)
@@ -10,79 +10,79 @@
 ![Voice](https://img.shields.io/badge/Opus-QUIC-5ea88a?style=flat-square)
 ![Version](https://img.shields.io/badge/version-0.1.0-333642?style=flat-square)
 
-[Быстрый старт](#первый-разговор) · [Установка на VPS](#сервер-на-linuxvps) · [Сборка](#сборка-из-исходников) · [Замеры](PERFORMANCE.md)
+[Quick Start](#quick-start) · [Linux VPS Server](#linux-vps-server) · [Building from Source](#building-from-source) · [Benchmarks](PERFORMANCE.md)
 
-![Клиент Caber: дерево голосовых каналов, участники, сведения о сервере и чат](Caber.png)
+![Caber client: voice channel tree, participants, server details, and chat](Caber.png)
 
 </div>
 
-Запустите сервер для друзей, гильдии или рабочей команды на своём ПК или VPS.
-Участники подключаются по адресу сервера. Вы управляете каналами, правами
-и резервными копиями, а данные остаются на вашей машине.
+Run a voice server for friends, a guild, or a work team on your own PC or VPS.
+Participants connect via the server address. You control channels, permissions,
+and backups, while all data stays on your machine.
 
-## Возможности
+## Features
 
 | | |
 |---|---|
-| **Голос** | Opus, шумоподавление RNNoise, передача по клавише или по голосу, шёпот и отдельная громкость для каждого собеседника. |
-| **Несколько серверов** | Слушайте до 16 подключений одновременно. Микрофон передаёт звук только на активную вкладку. |
-| **Общение** | Дерево каналов, общий и личный чат, обмен файлами и закладки. |
-| **Управление** | Четыре шаблона сервера, группы, права, блокировки и перенос профилей через `.caberbak`. |
-| **Подключение** | QUIC и TLS 1.3, проверка отпечатка сертификата и идентификация клиента по ключу Ed25519. |
+| **Voice** | Opus, RNNoise noise suppression, push-to-talk or voice activation, whisper, and per-user volume control. |
+| **Multiple Servers** | Listen to up to 16 connections simultaneously. Your microphone transmits only to the active tab. |
+| **Communication** | Channel tree, public and private chat, file sharing, and bookmarks. |
+| **Administration** | Four server presets, groups, permissions, bans, and profile migration via `.caberbak`. |
+| **Connection** | QUIC and TLS 1.3, certificate fingerprint verification, and Ed25519 key-based client identity. |
 
-Все три приложения написаны на Rust. В клиенте и менеджере используется
-нативный интерфейс egui. Сервер можно запускать без рабочего стола.
-У Caber собственный протокол, несовместимый с TeamSpeak.
+All three applications are written in Rust. The client and manager use a native
+egui interface. The server can run headless without a desktop environment.
+Caber uses its own protocol and is not compatible with TeamSpeak.
 
-## Что запускать
+## What to Run
 
-| Программа | Назначение | Документация |
+| Program | Purpose | Documentation |
 |---|---|---|
-| `caber-client` | Голос, шёпот, чаты, файлы, каналы, группы и модерация | [Клиент](CLIENT.md) |
-| `caber-server-manager` | Профили, запуск, настройки, ключи, статистика, резервные копии | [Менеджер](MANAGER.md) |
-| `caber-server` | Отдельный процесс без графики и аудиоустройств, со встроенной SQLite | [Сервер](SERVER.md) |
+| `caber-client` | Voice, whisper, chat, files, channels, groups, and moderation | [Client](CLIENT.md) |
+| `caber-server-manager` | Profiles, start/stop, settings, keys, statistics, and backups | [Manager](MANAGER.md) |
+| `caber-server` | Standalone headless process without GUI or audio devices, with embedded SQLite | [Server](SERVER.md) |
 
-Для домашнего ПК выбирайте `windows-x64` или `linux-x64`. Для Linux без
-графики — `vps-linux-x64` с консольным менеджером или `server-linux-x64`
-только с сервером. [Состав архивов и проверка SHA-256](#архивы).
+For a desktop PC, choose `windows-x64` or `linux-x64`. For headless Linux,
+choose `vps-linux-x64` with the CLI manager or `server-linux-x64` with only
+the server. See [archive contents and SHA-256 verification](#archives).
 
-Готовые сборки для Windows, Linux и VPS доступны в разделе [**Releases**](https://github.com/DevMewery/Caber/releases/latest) (а также в **Artifacts** успешных запусков [GitHub Actions](https://github.com/DevMewery/Caber/actions/workflows/ci.yml)).
+Prebuilt binaries for Windows, Linux, and VPS are available under [**Releases**](https://github.com/DevMewery/Caber/releases/latest) (as well as in **Artifacts** of successful [GitHub Actions](https://github.com/DevMewery/Caber/actions/workflows/ci.yml) runs).
 
-## Первый разговор
+## Quick Start
 
-1. Распакуйте настольный ZIP. Оставьте менеджер и сервер в одном каталоге.
-   На Windows запускайте файлы с расширением `.exe`, на Linux — `./имя-программы`.
-2. Запустите `caber-server-manager`. В мастере укажите новую папку профиля,
-   имя и шаблон сервера. Для первого запуска подойдёт `friends`, UDP-порт `9987`.
-   Сохраните выданный одноразовый ключ ServerAdmin. Нажмите **Start**.
-3. Откройте `caber-client`, нажмите **Ctrl+K**, укажите `127.0.0.1:9987`
-   и никнейм. Нажмите **Открыть cert.der** и выберите публичный сертификат из
-   папки профиля. При удалённом подключении можно сверить BLAKE3 этого файла
-   с администратором по независимому каналу. Отпечаток — не SHA-256 архива.
-4. Нажмите **Подключиться**. Для получения прав администратора выберите
-   **Сервер → Использовать ключ привилегий** и введите сохранённый ключ.
-   Обычным участникам достаточно адреса, проверенного отпечатка и пароля,
-   если он установлен.
-5. Дважды щёлкните нужный канал. Удерживайте **F8** для передачи голоса.
-   **Ctrl+Shift+M** переключает микрофон, **Ctrl+Shift+D** — звук.
-   В **Настройки → Аудио и клавиши** доступны устройства, активация голосом
-   и шумоподавление. Для проверки с двух клиентов нужны разные Identity.
+1. Extract the desktop ZIP archive. Keep the manager and server in the same directory.
+   On Windows, run the `.exe` files; on Linux, run `./<program-name>`.
+2. Launch `caber-server-manager`. In the setup wizard, choose a new profile folder,
+   server name, and preset. For a first run, `friends` on UDP port `9987` works well.
+   Save the generated one-time ServerAdmin key, then click **Start**.
+3. Open `caber-client`, press **Ctrl+K**, and enter `127.0.0.1:9987` and a nickname.
+   Click **Open cert.der** and select the public certificate from the profile folder.
+   For remote connections, verify the file's BLAKE3 fingerprint with the administrator
+   over an independent channel. Note that this fingerprint is not the archive SHA-256.
+4. Click **Connect**. To claim administrator permissions, open
+   **Server → Use Privilege Key** and enter your saved key.
+   Regular users only need the server address, verified fingerprint, and password
+   (if one is set).
+5. Double-click a channel to join. Hold **F8** to talk.
+   **Ctrl+Shift+M** toggles the microphone, and **Ctrl+Shift+D** toggles audio output.
+   Device selection, voice activation, and noise suppression are available in
+   **Settings → Audio & Keys**. Testing with two clients requires different Identities.
 
-По умолчанию клиент и менеджер рисуют интерфейс напрямую в буфер окна
-через `softbuffer`, без контекста OpenGL. На системах с аппаратным ускорением
-для сравнения доступен прежний режим eframe: `CABER_RENDERER=gl ./caber-client`
-или `$env:CABER_RENDERER='gl'` в PowerShell до запуска приложения.
-В Linux для графики нужен X11 или Wayland; для системного
-выбора файлов — XDG Desktop Portal, для трея — StatusNotifierWatcher.
-В Wayland глобальным клавишам нужен портал GlobalShortcuts. Можно запустить
-клиент с `--no-desktop` без трея и глобальных сочетаний или с `--no-audio`
-без открытия устройств. Параметр `--gui` сохраняет графический режим при
-передаче адреса в командной строке.
+By default, the client and manager render directly to the window buffer via
+`softbuffer`, without an OpenGL context. On hardware-accelerated systems, the
+previous eframe mode is available for comparison: `CABER_RENDERER=gl ./caber-client`
+or `$env:CABER_RENDERER='gl'` in PowerShell before launching the app.
+On Linux, graphics require X11 or Wayland; native file dialogs require XDG Desktop
+Portal, and the system tray requires StatusNotifierWatcher. On Wayland, global
+shortcuts require the GlobalShortcuts portal. You can launch the client with
+`--no-desktop` to disable the tray and global shortcuts, or `--no-audio` to run
+without opening audio devices. The `--gui` flag keeps GUI mode when passing a
+server address on the command line.
 
-## Сервер на Linux/VPS
+## Linux VPS Server
 
-В архиве `vps-linux-x64` есть сервер и текстовый менеджер. Запускайте их
-от обычного пользователя. Следующий пример создаёт профиль один раз:
+The `vps-linux-x64` archive includes the server and the text-mode manager. Run
+them as a regular user. The following example creates and starts a profile once:
 
 ```bash
 ROOT="$HOME/servers/friends"
@@ -92,51 +92,51 @@ mkdir -p "$HOME/servers"
 ./caber-server-manager --cli --root "$ROOT" status
 ```
 
-Для доступа из интернета разрешите **входящий UDP 9987** или выбранный порт
-в брандмауэре ОС и панели провайдера. За NAT перенаправьте его на адрес
-сервера. TCP-порт Admin IPC остаётся на loopback. У разных запущенных
-профилей должны быть разные UDP-порты. Закрытие менеджера не останавливает
-сервер. Для штатной остановки:
+For internet access, allow **inbound UDP 9987** (or your chosen port) in the OS
+firewall and your hosting provider's firewall panel. Behind NAT, forward that port
+to the server's LAN address. The Admin IPC TCP port remains bound to loopback.
+Each running profile must use a distinct UDP port. Closing the manager does not
+stop the server. To stop it gracefully:
 
 ```bash
 ./caber-server-manager --cli --root "$ROOT" stop
 ```
 
-Архив `server-linux-x64` содержит только сервер и документацию.
-При прямом запуске создайте отдельный профиль через `caber-server init`,
-затем запустите `caber-server run` с тем же `--root`. Примеры, параметры
-и схема хранения приведены в [SERVER.md](SERVER.md).
+The `server-linux-x64` archive contains only the server and documentation.
+When running directly, create a profile with `caber-server init`, then start
+`caber-server run` with the same `--root`. Examples, options, and storage layout
+are documented in [SERVER.md](SERVER.md).
 
-## Данные и обновление
+## Data and Upgrades
 
-| ОС | Конфигурация | Данные |
+| OS | Configuration | Data |
 |---|---|---|
-| Linux | `$XDG_CONFIG_HOME/caber` или `~/.config/caber` | `$XDG_DATA_HOME/caber` или `~/.local/share/caber` |
+| Linux | `$XDG_CONFIG_HOME/caber` or `~/.config/caber` | `$XDG_DATA_HOME/caber` or `~/.local/share/caber` |
 | Windows | `%APPDATA%\Caber` | `%APPDATA%\Caber` |
 
-`default.caberid` — секретный ключ пользователя. `client.toml` хранит
-закладки и громкость, `audio.toml` — настройки звука, `manager.toml` —
-перечень профилей. Профиль сервера по умолчанию: `servers/default` внутри
-каталога данных. Параметр `--root` задаёт отдельный путь.
+`default.caberid` is the user's private identity key. `client.toml` stores
+bookmarks and per-user volume, `audio.toml` stores audio settings, and
+`manager.toml` stores the profile list. The default server profile lives at
+`servers/default` inside the data directory; `--root` specifies a custom path.
 
-Перед обновлением экспортируйте профиль через менеджер в новый
-`.caberbak`, остановите сервер, замените бинарники комплектом и проверьте
-`status` после запуска. Для отката используйте прежние бинарники и импорт
-копии в новый каталог. Копии содержат секреты. Из файлов профиля участникам
-можно передавать публичный `cert.der`; храните `key.der` и `admin.key` у себя.
-Подробности: [резервные копии и автозапуск](MANAGER.md).
+Before upgrading, export the profile via the manager to a new `.caberbak` file,
+stop the server, replace all binaries together, and check `status` after starting.
+To roll back, restore the previous binaries and import the backup into a new
+directory. Backups contain secrets. Among profile files, you may share the public
+`cert.der` with users; keep `key.der` and `admin.key` private.
+See [backups and autostart](MANAGER.md) for details.
 
-## Сборка из исходников
+## Building from Source
 
-Rust edition 2024, минимальная версия Rust в workspace — 1.85. Используйте
-актуальный stable и поставляемый `Cargo.lock`. Профиль `release` включает
-fat LTO, одну единицу кодогенерации и удаление отладочных символов. Первый
-запуск Cargo загружает зависимости. Rust и компилятор C нужны даже для
-отдельного сервера. SQLite и Opus собираются из исходников зависимостей.
+Rust edition 2024; minimum supported Rust version (MSRV) in the workspace is 1.85.
+Use current stable Rust and the provided `Cargo.lock`. The `release` profile
+enables fat LTO, a single codegen unit, and symbol stripping. The first Cargo run
+downloads dependencies. Rust and a C compiler are required even for the standalone
+server. SQLite and Opus are compiled from vendored/crate sources.
 
 ### Linux x86_64 GNU
 
-Для Ubuntu 24.04 с установленным Rust:
+On Ubuntu 24.04 with Rust installed:
 
 ```bash
 sudo apt-get update
@@ -146,16 +146,16 @@ sudo apt-get install -y build-essential cmake pkg-config clang libclang-dev \
 ./build.sh
 ```
 
-Для сборки `server` и `vps` не нужны заголовки графики и аудио.
-Установите `build-essential`, `zip`, `ca-certificates` и Rust; для проверки
-архивов также нужны `unzip` и `python3`. Linux-бинарники динамически связаны
-с системной glibc. При несовместимой версии glibc соберите на целевой ОС.
+Building `server` and `vps` does not require graphics or audio headers.
+Install `build-essential`, `zip`, `ca-certificates`, and Rust; archive
+verification also requires `unzip` and `python3`. Linux binaries dynamically link
+against system glibc. If glibc is incompatible, build on the target OS.
 
 ### Windows x64 MSVC
 
-Установите Rust через rustup, Visual Studio 2022 Build Tools с компонентами
-«Разработка классических приложений на C++», MSVC x64 и Windows SDK,
-CMake в `PATH` и PowerShell 7. Запустите из корня проекта в PowerShell 7:
+Install Rust via rustup, Visual Studio 2022 Build Tools with "Desktop development
+with C++", MSVC x64, and Windows SDK, CMake in `PATH`, and PowerShell 7. Run from
+the project root in PowerShell 7:
 
 ```powershell
 rustup toolchain install stable-x86_64-pc-windows-msvc
@@ -163,15 +163,15 @@ rustup override set stable-x86_64-pc-windows-msvc
 .\build.ps1
 ```
 
-Скрипт собирает все три EXE. Клиент и графический менеджер в release
-используют подсистему Windows, сервер остаётся консольным приложением.
+The script builds all three executables. In release builds, the client and GUI
+manager use the Windows subsystem, while the server remains a console application.
 
-### Кросс-сборка Windows из Linux
+### Cross-compiling Windows from Linux
 
-Альтернативный путь: Rust с целью `x86_64-pc-windows-gnullvm`, CMake и
-[llvm-mingw UCRT](https://github.com/mstorsjo/llvm-mingw/releases) для
-Linux x86_64. Используйте архив llvm-mingw с `libunwind.a` и добавьте его
-`bin` в начало `PATH`. Пример для версии 20261215:
+Alternative path: Rust with the `x86_64-pc-windows-gnullvm` target, CMake, and
+[llvm-mingw UCRT](https://github.com/mstorsjo/llvm-mingw/releases) for Linux
+x86_64. Use an llvm-mingw archive that includes `libunwind.a` and prepend its
+`bin` directory to `PATH`. Example for release 20261215:
 
 ```bash
 rustup target add x86_64-pc-windows-gnullvm
@@ -179,31 +179,31 @@ export PATH="$HOME/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64/bin:$PATH"
 ./build.sh windows
 ```
 
-Скрипт сам находит статический `libunwind.a` и передаёт флаги линковки
-каждой из трёх программ. Путь вывода для кросс-сборки — `target/cb-cross`.
-Настольная сборка Linux использует `target/x86_64-unknown-linux-gnu/release`,
-VPS — `target/vps/x86_64-unknown-linux-gnu/release`. Цель задаётся явно,
-чтобы настройки Cargo пользователя не меняли содержимое архива.
+The script automatically locates static `libunwind.a` and passes linker flags to
+each of the three binaries. Cross-build output goes to `target/cb-cross`.
+Desktop Linux builds use `target/x86_64-unknown-linux-gnu/release`, and VPS builds
+use `target/vps/x86_64-unknown-linux-gnu/release`. Targets are passed explicitly
+so user Cargo settings do not alter archive contents.
 
-### Архивы
+### Archives
 
-Все скрипты кладут в `dist/` ZIP и файл `*.zip.sha256` с контрольной суммой.
-Имя имеет вид `Caber-<версия>-<вариант>.zip`, версия берётся из
-`[workspace.package]` в `Cargo.toml`.
+All build scripts place a ZIP archive and a `*.zip.sha256` checksum file in `dist/`.
+Archives are named `Caber-<version>-<variant>.zip`, taking the version from
+`[workspace.package]` in `Cargo.toml`.
 
-| Команда | Вариант | Содержимое кроме документации |
+| Command | Variant | Contents (besides documentation) |
 |---|---|---|
-| `./build.sh linux` или `./build.sh` | `linux-x64` | Клиент, сервер и графический менеджер |
-| `.\build.ps1` или `./build.sh windows` | `windows-x64` | Три EXE |
-| `./build.sh vps` | `vps-linux-x64` | Сервер и менеджер без GUI |
-| `./build.sh server` | `server-linux-x64` | Только сервер |
-| `./build.sh source` | `source` | Исходники, Cargo.lock, скрипты и CI |
+| `./build.sh linux` or `./build.sh` | `linux-x64` | Client, server, and GUI manager |
+| `.\build.ps1` or `./build.sh windows` | `windows-x64` | All three EXEs |
+| `./build.sh vps` | `vps-linux-x64` | Server and headless CLI manager |
+| `./build.sh server` | `server-linux-x64` | Server only |
+| `./build.sh source` | `source` | Source code, Cargo.lock, scripts, and CI |
 
-В Linux выполните `(cd dist && sha256sum -c *.zip.sha256)`. В PowerShell
-сравните результат `Get-FileHash .\dist\*.zip -Algorithm SHA256` с
-`Get-Content .\dist\*.zip.sha256`. Архивы не содержат каталогов профилей.
+On Linux, run `(cd dist && sha256sum -c *.zip.sha256)`. In PowerShell, compare
+`Get-FileHash .\dist\*.zip -Algorithm SHA256` against
+`Get-Content .\dist\*.zip.sha256`. Archives never include server profile directories.
 
-## Проверки и CI
+## Checks and CI
 
 ```bash
 cargo fmt --all --check
@@ -215,23 +215,23 @@ cargo test --locked --no-default-features -p caber-server -p caber-server-manage
 ./scripts/smoke.sh server dist/Caber-0.1.0-server-linux-x64.zip
 ```
 
-Перед проверкой соберите нужные архивы. `smoke.sh` проверяет SHA-256,
-распаковывает релиз во временную папку и создаёт профиль на loopback.
-Для комплектов с менеджером проверяет Start, Status, экспорт, Stop, импорт
-и повторный запуск; для настольного Linux также выполняет вход клиентом
-с проверкой сертификата и сохранением закладки. Тесты не требуют микрофона.
+Build the corresponding archives before running smoke tests. `smoke.sh` verifies
+SHA-256 checksums, extracts the release into a temporary folder, and initializes
+a profile on loopback. For packages with the manager, it tests Start, Status,
+export, Stop, import, and restart; for desktop Linux, it also tests client login
+with certificate verification and bookmark saving. Tests do not require a microphone.
 
-[GitHub Actions](.github/workflows/ci.yml) запускается при push, pull request
-и вручную. Задания собирают Linux, Windows MSVC и headless Linux,
-проверяют зависимости серверной сборки и прикрепляют архивы с контрольными
-суммами к запуску в **Actions → Artifacts**.
+[GitHub Actions](.github/workflows/ci.yml) runs on push, pull request, and manual
+dispatch. Jobs build Linux, Windows MSVC, and headless Linux, verify server build
+dependencies, and upload archives with checksums to **Actions → Artifacts**.
 
-## Архитектура
+## Architecture
 
-Библиотеки `caber-proto`, `caber-transport`, `caber-ui` и `caber-audio` отделены
-от трёх исполняемых программ. Менеджер запускает сервер отдельным процессом.
-Управление и передача файлов используют раздельные потоки QUIC, голос —
-QUIC DATAGRAM с Opus. Соединение защищено TLS 1.3, вход привязан к ключу
-Ed25519 клиента. Сервер маршрутизирует голос и проверяет права доступа.
-Форматы пакетов и IPC описаны в [PROTOCOL.md](PROTOCOL.md), обработка
-звука, измерения и примеры — в [AUDIO.md](AUDIO.md).
+The library crates `caber-proto`, `caber-transport`, `caber-ui`, and `caber-audio`
+are separated from the three executables. The manager spawns the server as a
+separate process. Control messages and file transfers use separate QUIC streams,
+while voice uses QUIC DATAGRAMs with Opus. Connections are secured with TLS 1.3,
+and authentication is bound to the client's Ed25519 key. The server routes voice
+and enforces permissions. Packet formats and IPC are specified in
+[PROTOCOL.md](PROTOCOL.md); audio processing, benchmarks, and examples are covered
+in [AUDIO.md](AUDIO.md).

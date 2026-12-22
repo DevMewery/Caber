@@ -53,10 +53,7 @@ impl Hub {
         }
     }
     pub fn set_identity(&mut self, identity: Identity) -> Result<()> {
-        ensure!(
-            self.logins.is_empty(),
-            "Сначала отключитесь от всех серверов"
-        );
+        ensure!(self.logins.is_empty(), "Disconnect from all servers first");
         self.identity = Arc::new(identity);
         Ok(())
     }
@@ -98,10 +95,10 @@ impl Hub {
     pub fn current(&mut self) -> Result<&mut Session> {
         self.active
             .and_then(|id| self.sessions.get_mut(&id))
-            .context("Нет активного сервера")
+            .context("No active server")
     }
     pub fn select(&mut self, id: u64) -> Result<()> {
-        ensure!(self.sessions.contains_key(&id), "Сервер не подключён");
+        ensure!(self.sessions.contains_key(&id), "Server is not connected");
         self.focus(id)
     }
     /// Browsing a disconnected tab must never leave another microphone active.
@@ -184,7 +181,7 @@ impl Hub {
         loop {
             tokio::select! {
                 result=self.connecting.join_next(),if !self.connecting.is_empty()=>{
-                    let (id,result)=result.context("Нет задачи подключения")??;
+                    let (id,result)=result.context("No pending connection task")??;
                     let Some(login)=self.logins.get_mut(&id) else{continue};
                     match result{
                         Ok(mut session)=>{

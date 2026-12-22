@@ -36,22 +36,25 @@ enum Mode {
     Continuous,
 }
 #[derive(Parser)]
-#[command(version, about = "Caber — QUIC и Opus. Для команд в сессии: /help")]
+#[command(
+    version,
+    about = "Caber — QUIC and Opus. For in-session commands: /help"
+)]
 struct Args {
-    /// Терминальный режим
+    /// Terminal mode
     #[arg(long, conflicts_with = "gui")]
     cli: bool,
-    /// Открыть графический клиент с указанными серверами
+    /// Open the GUI client with the specified servers
     #[arg(long)]
     gui: bool,
-    /// Адрес или @имя закладки; несколько серверов через пробел
+    /// Address or @bookmark name; separate multiple servers with spaces
     servers: Vec<String>,
     #[arg(long)]
     nick: Option<String>,
-    /// Публичный cert.der сервера
+    /// Server public cert.der
     #[arg(long, conflicts_with = "pin")]
     cert: Option<PathBuf>,
-    /// BLAKE3 от cert.der, 64 hex-символа
+    /// BLAKE3 hash of cert.der, 64 hex characters
     #[arg(long)]
     pin: Option<String>,
     #[arg(long)]
@@ -113,15 +116,15 @@ fn clean(s: &str) -> String {
 }
 fn help() {
     println!(
-        "Текст без / отправляется в канал. Команды:
+        "Text without / is sent to the channel. Commands:
 /servers | /switch ID | /close | /quit | /list | /status | /devices
-/join ID [пароль] | /subscribe ID | /unsubscribe ID | /nick имя | /key ключ
-/server текст | /msg SESSION текст | /poke SESSION текст | /info SESSION
+/join ID [password] | /subscribe ID | /unsubscribe ID | /nick name | /key key
+/server text | /msg SESSION text | /poke SESSION text | /info SESSION
 /mute | /deafen | /away | /ptt on|off | /mode ptt|vad|continuous
 /vad -40 | /denoise on|off | /monitor on|off | /volume SESSION 0..200
 /whisper user SESSION | /whisper channel ID | /whisper group ID | /whisper off
-/files | /upload путь | /download ID путь | /delete ID | /kick SESSION причина
-/ban SESSION причина | /bans | /unban ID | /move SESSION CHANNEL | /talk SESSION on|off"
+/files | /upload path | /download ID path | /delete ID | /kick SESSION reason
+/ban SESSION reason | /bans | /unban ID | /move SESSION CHANNEL | /talk SESSION on|off"
     );
 }
 fn devices() {
@@ -147,11 +150,11 @@ fn enabled(s: &str) -> Result<bool> {
     match s {
         "on" => Ok(true),
         "off" => Ok(false),
-        _ => bail!("on или off"),
+        _ => bail!("on or off"),
     }
 }
 fn audio(h: &mut Hub) -> Result<&mut Media> {
-    h.media.as_mut().context("Аудио отключено")
+    h.media.as_mut().context("Audio is disabled")
 }
 fn action(h: &mut Hub, a: Action) -> Result<bool> {
     let mut status = h.status;
@@ -181,9 +184,9 @@ fn action(h: &mut Hub, a: Action) -> Result<bool> {
                 .find(|&&id| Some(id) > h.active)
                 .or_else(|| h.sessions.keys().next())
                 .copied()
-                .context("Нет подключений")?;
+                .context("No connections")?;
             h.select(id)?;
-            println!("Активен #{id}");
+            println!("Active #{id}");
         }
     }
     Ok(false)
@@ -223,7 +226,7 @@ fn command(
             return Ok(false);
         }
         "/close" => {
-            h.remove(h.active.context("Нет активного сервера")?)?;
+            h.remove(h.active.context("No active server")?)?;
             return Ok(false);
         }
         "/mute" => return action(h, Action::Mute),
@@ -244,14 +247,14 @@ fn command(
                         "ptt" => Activation::PushToTalk,
                         "vad" => Activation::Vad,
                         "continuous" => Activation::Continuous,
-                        _ => bail!("ptt, vad или continuous"),
+                        _ => bail!("ptt, vad, or continuous"),
                     }
                 }
                 "/monitor" => m.controls.monitor = enabled(arg)?,
                 "/denoise" => m.controls.capture.denoise = enabled(arg)?,
                 _ => {
                     let db = arg.parse::<f32>()?;
-                    ensure!((-90.0..=0.).contains(&db), "Порог -90..0");
+                    ensure!((-90.0..=0.).contains(&db), "Threshold -90..0");
                     m.controls.capture.open_dbfs = db;
                     m.controls.capture.close_dbfs = db - 8.;
                 }
@@ -268,12 +271,12 @@ fn command(
                         .state
                         .members
                         .get(&rest.parse()?)
-                        .context("Нет участника")?
+                        .context("Member not found")?
                         .uid,
                 )),
                 "channel" => Some(WhisperTarget::Channel(rest.parse()?)),
                 "group" => Some(WhisperTarget::Group(rest.parse()?)),
-                _ => bail!("user, channel, group или off"),
+                _ => bail!("user, channel, group, or off"),
             };
             audio(h)?.release()?;
             let id = 1;
@@ -298,7 +301,7 @@ fn command(
                 .state
                 .members
                 .get(&first.parse()?)
-                .context("Нет участника")?
+                .context("Member not found")?
                 .uid;
             let percent = rest.parse()?;
             ensure!(percent <= 200, "0..200");
@@ -316,7 +319,7 @@ fn command(
         "/status" => {
             let stats = h.current()?.stats();
             println!(
-                "RTT {:?}  RX {} TX {}  потери {}/{}  {:?}",
+                "RTT {:?}  RX {} TX {}  loss {}/{}  {:?}",
                 stats.path.rtt,
                 stats.udp_rx.bytes,
                 stats.udp_tx.bytes,
@@ -325,18 +328,18 @@ fn command(
                 h.status
             );
             if let Some(m) = &h.media {
-                println!("dBFS / ошибки / пропуски: {:?}", m.metrics());
+                println!("dBFS / errors / drops: {:?}", m.metrics());
             }
             return Ok(false);
         }
         _ => {}
     }
     let s = h.current()?;
-    let channel = s.state.me().context("Нет канала")?.channel;
+    let channel = s.state.me().context("No channel")?.channel;
     let packet = match cmd {
         "/list" => {
             for room in s.state.channels.values() {
-                println!("#{} {} / {} кбит/с", room.id, room.name, room.bitrate_kbps);
+                println!("#{} {} / {} kbps", room.id, room.name, room.bitrate_kbps);
                 for m in s.state.members.values().filter(|m| m.channel == room.id) {
                     println!("  {} {} {} {:?}", m.session, m.nick, m.uid, m.status);
                 }
@@ -357,13 +360,13 @@ fn command(
         "/files" => C::ListFiles(channel),
         "/delete" => C::DeleteFile(channel, arg.parse()?),
         "/upload" | "/download" => {
-            ensure!(jobs.len() < 4, "Уже идут четыре передачи");
+            ensure!(jobs.len() < 4, "Four transfers already in progress");
             let transfer = s.transfers();
             if cmd == "/upload" {
                 let path = PathBuf::from(arg);
                 jobs.spawn(async move {
                     let file = transfer.upload(channel, &path, progress).await?;
-                    Ok(format!("Загружен #{} {}", file.id, file.name))
+                    Ok(format!("Uploaded #{} {}", file.id, file.name))
                 });
             } else {
                 let id = first.parse::<u64>()?;
@@ -372,12 +375,12 @@ fn command(
                     .files
                     .get(&channel)
                     .and_then(|list| list.iter().find(|f| f.id == id))
-                    .context("Обновите /files")?
+                    .context("Refresh /files")?
                     .clone();
                 let path = PathBuf::from(rest);
                 jobs.spawn(async move {
                     transfer.download(channel, &file, &path, progress).await?;
-                    Ok(format!("Сохранён {}", path.display()))
+                    Ok(format!("Saved {}", path.display()))
                 });
             }
             return Ok(false);
@@ -392,7 +395,7 @@ fn command(
                 s.state
                     .members
                     .get(&first.parse()?)
-                    .context("Нет участника")?
+                    .context("Member not found")?
                     .uid,
             ),
             reason: rest.into(),
@@ -402,7 +405,7 @@ fn command(
         "/unban" => C::Unban(arg.parse()?),
         "/move" => C::Move(first.parse()?, rest.parse()?),
         "/talk" => C::GrantTalk(first.parse()?, enabled(rest)?),
-        _ if cmd.starts_with('/') => bail!("Неизвестная команда. /help"),
+        _ if cmd.starts_with('/') => bail!("Unknown command. /help"),
         _ => C::Message(Chat::Channel(channel), line.into()),
     };
     s.command(packet)?;
@@ -410,7 +413,7 @@ fn command(
 }
 fn progress(n: u64, total: u64) {
     if n == total || n % (4 * 1024 * 1024) == 0 {
-        println!("{n}/{total} Б");
+        println!("{n}/{total} B");
     }
 }
 fn show(id: u64, p: S) {
@@ -421,11 +424,11 @@ fn show(id: u64, p: S) {
         S::Poke(sender, text) => format!("Poke #{sender}: {}", clean(&text)),
         S::Info(info) => format!("{info:?}"),
         S::Log(s) => clean(&s),
-        S::MemberUpdated(m) => format!("{} {} → канал {}", m.session, m.nick, m.channel),
-        S::MemberRemoved(n) => format!("Вышел #{n}"),
-        S::FileEntry(_, f) => format!("#{} {} ({} Б)", f.id, f.name, f.size),
-        S::BanEntry(n, b) => format!("Бан #{n}: {b:?}"),
-        S::Rejected(f) => format!("Отказ: {f:?}"),
+        S::MemberUpdated(m) => format!("{} {} → channel {}", m.session, m.nick, m.channel),
+        S::MemberRemoved(n) => format!("Left #{n}"),
+        S::FileEntry(_, f) => format!("#{} {} ({} B)", f.id, f.name, f.size),
+        S::BanEntry(n, b) => format!("Ban #{n}: {b:?}"),
+        S::Rejected(f) => format!("Rejected: {f:?}"),
         S::Accepted => "OK".into(),
         _ => return,
     };
@@ -448,8 +451,8 @@ async fn run(mut args: Args) -> Result<()> {
         }
     }
     if args.servers.is_empty() {
-        println!("Закладки: {:?}", prefs.servers.keys().collect::<Vec<_>>());
-        println!("Адрес сервера или @закладка:");
+        println!("Bookmarks: {:?}", prefs.servers.keys().collect::<Vec<_>>());
+        println!("Server address or @bookmark:");
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
         if line.trim().is_empty() {
@@ -457,10 +460,10 @@ async fn run(mut args: Args) -> Result<()> {
         }
         args.servers.push(line.trim().into());
     }
-    ensure!(args.servers.len() <= 16, "До 16 подключений");
+    ensure!(args.servers.len() <= 16, "Up to 16 connections");
     ensure!(
         args.servers.len() == 1 || (!args.password && args.save.is_none()),
-        "Пароль и сохранение — для одного сервера"
+        "Password and save are only for a single server"
     );
     let pin = match args.cert {
         Some(path) => profile::fingerprint(&path)?,
@@ -469,11 +472,7 @@ async fn run(mut args: Args) -> Result<()> {
     let mut servers = Vec::new();
     for address in args.servers {
         let mut server = if let Some(name) = address.strip_prefix('@') {
-            prefs
-                .servers
-                .get(name)
-                .context("Неизвестная закладка")?
-                .clone()
+            prefs.servers.get(name).context("Unknown bookmark")?.clone()
         } else {
             Bookmark {
                 address,
@@ -488,7 +487,7 @@ async fn run(mut args: Args) -> Result<()> {
     }
     let password = args
         .password
-        .then(|| rpassword::prompt_password("Пароль сервера: "))
+        .then(|| rpassword::prompt_password("Server password: "))
         .transpose()?;
     let options = DeviceOptions {
         host: None,
@@ -499,7 +498,7 @@ async fn run(mut args: Args) -> Result<()> {
     let mut media = None;
     if !args.no_audio && servers.iter().any(|b| !b.fingerprint.is_empty()) {
         let (streams, port) = worker::start(&options, Profile::Voice, 64)
-            .context("Аудио: проверьте --devices или используйте --no-audio")?;
+            .context("Audio: check --devices or use --no-audio")?;
         running = Some(streams);
         let mut m = Media::new(port);
         m.controls.capture.activation = match args.mode.unwrap_or(Mode::Ptt) {
@@ -547,8 +546,8 @@ async fn run(mut args: Args) -> Result<()> {
             _=clock.tick(),if running.is_some()&&!h.sessions.is_empty()=>{
                 if let Some(streams)=&running{
                     let errors=streams.streams.stats.errors.load(std::sync::atomic::Ordering::Relaxed);
-                    if errors!=last_errors{eprintln!("Ошибки устройства: {errors}");last_errors=errors;}
-                    ensure!(streams.is_running(),"DSP остановлен");
+                    if errors!=last_errors{eprintln!("Device errors: {errors}");last_errors=errors;}
+                    ensure!(streams.is_running(),"DSP stopped");
                 }
                 h.tick()?;
             }
@@ -557,10 +556,10 @@ async fn run(mut args: Args) -> Result<()> {
                 match update{
                     Update::Connected=>{
                         let s=&h.sessions[&id].state;
-                        println!("[{id}] {} / сессия {} / {} мест\n{}",s.name,s.session,s.slots,clean(&s.message));
+                        println!("[{id}] {} / session {} / {} slots\n{}",s.name,s.session,s.slots,clean(&s.message));
                         if let Some(name)=save.take(){prefs.servers.insert(name,servers[0].clone());prefs.save(&paths.config)?;}
                         if !started{
-                            started=true;println!("/help — команды. PTT: {ptt}, микрофон Ctrl+Shift+M, звук Ctrl+Shift+D");
+                            started=true;println!("/help — commands. PTT: {ptt}, mic Ctrl+Shift+M, sound Ctrl+Shift+D");
                             if !args.no_desktop{desktop::start(tx.clone(),ptt.clone());}
                             let lines=lines.clone();
                             std::thread::spawn(move ||{
@@ -573,8 +572,8 @@ async fn run(mut args: Args) -> Result<()> {
                     }
                     Update::Activity(Event::Packet(p))=>show(id,p),
                     Update::Offline{message,retrying}=>{
-                        eprintln!("[{id}] {} {}",clean(&message),if retrying{"Переподключение…"}else{""});
-                        if h.sessions.is_empty()&&!h.pending(){bail!("Нет подключений");}
+                        eprintln!("[{id}] {} {}",clean(&message),if retrying{"Reconnecting…"}else{""});
+                        if h.sessions.is_empty()&&!h.pending(){bail!("No connections");}
                     }
                     _=>{}
                 }
@@ -587,7 +586,7 @@ async fn run(mut args: Args) -> Result<()> {
                 if h.sessions.is_empty()&&!h.pending(){break;}
             }
             Some(a)=actions.recv()=>match action(&mut h,a){Ok(true)=>break,Err(e)=>eprintln!("{e:#}"),_=>{}},
-            Some(result)=jobs.join_next(),if !jobs.is_empty()=>match result?{Ok(msg)=>println!("{msg}"),Err(e)=>eprintln!("Файл: {e:#}")}
+            Some(result)=jobs.join_next(),if !jobs.is_empty()=>match result?{Ok(msg)=>println!("{msg}"),Err(e)=>eprintln!("File: {e:#}")}
         }
     }
     jobs.shutdown().await;

@@ -123,7 +123,7 @@ fn login_and_server_snapshot_round_trip() {
     let id = Identity::generate();
     let login = ClientPacket::Login {
         proof: id.sign_challenge(&[1; 32], &[2; 32]),
-        nick: "Маг".into(),
+        nick: "Mage".into(),
         os: "Linux".into(),
         password: None,
     };
@@ -131,7 +131,7 @@ fn login_and_server_snapshot_round_trip() {
     let event = ServerPacket::MemberUpdated(Member {
         session: 8,
         uid: id.uid(),
-        nick: "Маг".into(),
+        nick: "Mage".into(),
         channel: 7,
         groups: vec![1, 2],
         status: Status::default(),

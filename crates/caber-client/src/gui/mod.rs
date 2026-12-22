@@ -183,9 +183,9 @@ impl App {
         settings.overrides(&args);
         // Settings edits take effect on restart. Wayland may override the requested key.
         let ptt_label = if args.no_desktop || std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            "Удерживать PTT".into()
+            "Hold PTT".into()
         } else {
-            format!("Удерживать PTT · {}", settings.ptt)
+            format!("Hold PTT · {}", settings.ptt)
         };
         let bridge = Bridge::new(
             ctx,
@@ -226,7 +226,7 @@ impl App {
                     .prefs
                     .servers
                     .get(name)
-                    .context("Неизвестная закладка")?
+                    .context("Unknown bookmark")?
                     .clone();
                 login.bookmark = name.into();
             } else {
@@ -250,7 +250,7 @@ impl App {
     }
     fn connect(&mut self, mut l: Login) {
         if self.tabs.len() >= 16 {
-            self.error = "Достигнут лимит в 16 серверов".into();
+            self.error = "Maximum of 16 servers reached".into();
             return;
         }
         l.server.address = l.server.address.trim().into();
@@ -264,7 +264,7 @@ impl App {
             self.next,
             Entry {
                 login: l,
-                status: "Подключение…".into(),
+                status: "Connecting…".into(),
                 failed: false,
                 pin: None,
                 tab: Tab::default(),
@@ -323,9 +323,9 @@ impl App {
                 Notice::Offline(id, msg, retry, pin) => {
                     if let Some(e) = self.tabs.get_mut(&id) {
                         e.status = if pin.is_some() {
-                            "Сертификат сервера ещё не подтверждён".into()
+                            "Server certificate not yet verified".into()
                         } else if retry {
-                            format!("{msg} · Переподключение…")
+                            format!("{msg} · Reconnecting…")
                         } else {
                             msg
                         };
@@ -361,7 +361,7 @@ impl App {
         };
         let mut open = true;
         let mut go = false;
-        egui::Window::new("Подключение к серверу")
+        egui::Window::new("Connect to Server")
             .open(&mut open)
             .collapsible(false)
             .default_width(420.)
@@ -369,7 +369,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.;
                 ui.style_mut().spacing.text_edit_width = ui.available_width();
-                ui.label("Адрес сервера");
+                ui.label("Server address");
                 let address = ui.add(
                     egui::TextEdit::singleline(&mut l.server.address)
                         .hint_text("voice.example.org:9987"),
@@ -377,25 +377,25 @@ impl App {
                 if address.changed() {
                     l.server.fingerprint.clear();
                 }
-                ui.label("Никнейм");
+                ui.label("Nickname");
                 ui.text_edit_singleline(&mut l.server.nick);
-                ui.label("Пароль сервера (если нужен)");
+                ui.label("Server password (optional)");
                 ui.add(
                     egui::TextEdit::singleline(&mut l.password)
                         .password(true)
-                        .hint_text("Не сохраняется"),
+                        .hint_text("Not saved"),
                 );
-                ui.label("Имя закладки");
+                ui.label("Bookmark name");
                 ui.add(
                     egui::TextEdit::singleline(&mut l.bookmark)
-                        .hint_text("Оставьте пустым, чтобы не сохранять"),
+                        .hint_text("Leave empty to not save"),
                 );
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label("Отпечаток сертификата · BLAKE3");
-                    if ui.button("Открыть cert.der").clicked() {
+                    ui.label("Certificate fingerprint · BLAKE3");
+                    if ui.button("Open cert.der").clicked() {
                         if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Сертификат", &["der"])
+                            .add_filter("Certificate", &["der"])
                             .pick_file()
                         {
                             match profile::fingerprint(&path) {
@@ -407,13 +407,13 @@ impl App {
                 });
                 ui.add(
                     egui::TextEdit::singleline(&mut l.server.fingerprint)
-                        .hint_text("Запросить отпечаток при подключении"),
+                        .hint_text("Prompt for fingerprint on connect"),
                 );
                 ui.add_space(8.);
                 ui.add_enabled_ui(
                     !l.server.address.trim().is_empty() && !l.server.nick.trim().is_empty(),
                     |ui| {
-                        go = primary(ui, "Подключиться");
+                        go = primary(ui, "Connect");
                     },
                 );
             });
@@ -426,17 +426,17 @@ impl App {
     }
     fn identities(&mut self, ctx: &egui::Context) {
         let mut open = self.identities;
-        egui::Window::new("Ключ клиента · Identity")
+        egui::Window::new("Client Key · Identity")
             .vscroll(true)
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.label(self.identity.display().to_string());
                 ui.monospace(self.uid.to_string());
-                if ui.button("Копировать UID").clicked() {
+                if ui.button("Copy UID").clicked() {
                     ctx.copy_text(self.uid.to_string());
                 }
-                ui.colored_label(DIM, "Файл содержит секретный ключ без шифрования.");
-                if ui.button("Экспортировать копию…").clicked() {
+                ui.colored_label(DIM, "File contains an unencrypted private key.");
+                if ui.button("Export copy…").clicked() {
                     if let Some(p) = rfd::FileDialog::new()
                         .set_file_name("backup.caberid")
                         .save_file()
@@ -447,13 +447,13 @@ impl App {
                     }
                 }
                 ui.separator();
-                ui.label("Для смены ключа закройте вкладки. Выбор действует до выхода.");
+                ui.label("Close all tabs to switch keys. Selection lasts until exit.");
                 ui.add_enabled_ui(self.tabs.is_empty(), |ui| {
-                    let path = if ui.button("Импортировать…").clicked() {
+                    let path = if ui.button("Import…").clicked() {
                         rfd::FileDialog::new()
                             .add_filter("Identity", &["caberid"])
                             .pick_file()
-                    } else if ui.button("Создать новый…").clicked() {
+                    } else if ui.button("Create new…").clicked() {
                         rfd::FileDialog::new()
                             .set_file_name("new.caberid")
                             .save_file()
@@ -464,7 +464,7 @@ impl App {
                                     false
                                 }
                             })
-                    } else if ui.button("Использовать основной").clicked() {
+                    } else if ui.button("Use default").clicked() {
                         Some(self.dir.join("default.caberid"))
                     } else {
                         None
@@ -497,21 +497,20 @@ impl App {
                         .size(16.),
                 );
                 ui.separator();
-                ui.menu_button("Соединения", |ui| {
-                    if menu(ui, "Подключиться…    Ctrl+K") {
+                ui.menu_button("Connections", |ui| {
+                    if menu(ui, "Connect…    Ctrl+K") {
                         self.login = Some(Login::default());
                     }
-                    if id != 0 && menu(ui, "Отключиться") {
+                    if id != 0 && menu(ui, "Disconnect") {
                         self.close(id);
                     }
-                    if menu(ui, "Выход") {
+                    if menu(ui, "Quit") {
                         ctx.send_viewport_cmd(Window::Close);
                     }
                 });
-                ui.menu_button("Закладки", |ui| {
+                ui.menu_button("Bookmarks", |ui| {
                     if let Some(e) = self.tabs.get(&id) {
-                        if live.views.contains_key(&id) && menu(ui, "Сохранить текущий сервер")
-                        {
+                        if live.views.contains_key(&id) && menu(ui, "Save current server") {
                             self.prefs
                                 .servers
                                 .insert(e.login.server.address.clone(), e.login.server.clone());
@@ -519,29 +518,28 @@ impl App {
                         }
                     }
                     if self.prefs.servers.is_empty() {
-                        ui.weak("Сохранённых серверов нет");
+                        ui.weak("No saved servers");
                     }
                     for name in self.prefs.servers.keys().cloned().collect::<Vec<_>>() {
                         ui.horizontal(|ui| {
                             if menu(ui, &name) {
                                 self.bookmark(name.clone());
                             }
-                            if tool(ui, icon::X, "Удалить закладку", DIM).clicked() {
+                            if tool(ui, icon::X, "Delete bookmark", DIM).clicked() {
                                 self.prefs.servers.remove(&name);
                                 self.save();
                             }
                         });
                     }
                 });
-                ui.menu_button("Настройки", |ui| {
-                    if menu(ui, "Аудио и клавиши…") {
+                ui.menu_button("Settings", |ui| {
+                    if menu(ui, "Audio & Hotkeys…") {
                         self.configure = true;
                     }
                     if menu(ui, "Identity…") {
                         self.identities = true;
                     }
-                    if live.metrics.is_some() && menu(ui, "Отключить аудиоустройства")
-                    {
+                    if live.metrics.is_some() && menu(ui, "Disable audio devices") {
                         self.send(Cmd::Configure(None));
                     }
                 });
@@ -554,13 +552,13 @@ impl App {
             ui.separator();
             ui.horizontal(|ui| {
                 if ui
-                    .button(format!("{}  Подключиться", icon::PLUG))
+                    .button(format!("{}  Connect", icon::PLUG))
                     .on_hover_text("Ctrl+K")
                     .clicked()
                 {
                     self.login = Some(Login::default());
                 }
-                if id != 0 && tool(ui, icon::POWER, "Отключиться", RED).clicked() {
+                if id != 0 && tool(ui, icon::POWER, "Disconnect", RED).clicked() {
                     self.close(id);
                 }
                 ui.separator();
@@ -572,7 +570,7 @@ impl App {
                         } else {
                             icon::MICROPHONE
                         },
-                        "Микрофон · Ctrl+Shift+M",
+                        "Microphone · Ctrl+Shift+M",
                         st.muted,
                         Cmd::Action(Action::Mute),
                     ),
@@ -582,11 +580,11 @@ impl App {
                         } else {
                             icon::HEADPHONES
                         },
-                        "Звук · Ctrl+Shift+D",
+                        "Sound · Ctrl+Shift+D",
                         st.deafened,
                         Cmd::Action(Action::Deafen),
                     ),
-                    (icon::MOON, "Отошёл", st.away, Cmd::Away),
+                    (icon::MOON, "Away", st.away, Cmd::Away),
                 ] {
                     if tool(ui, glyph, hint, if off { RED } else { Color::WHITE }).clicked() {
                         self.send(cmd);
@@ -596,7 +594,7 @@ impl App {
                     .add_enabled(
                         live.active == Some(id) && live.metrics.is_some(),
                         egui::Button::new(if live.ptt {
-                            "Говорите…"
+                            "Speaking…"
                         } else {
                             self.ptt_label.as_str()
                         }),
@@ -609,17 +607,16 @@ impl App {
                 }
                 if live.whisper {
                     if let Some(v) = live.views.get(&id) {
-                        if ui.button(Text::new("Шёпот ×").color(MINT)).clicked() {
+                        if ui.button(Text::new("Whisper ×").color(MINT)).clicked() {
                             self.send(Cmd::Whisper(id, v.generation, vec![]));
                         }
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if tool(ui, icon::GEAR, "Настройки звука", DIM).clicked() {
+                    if tool(ui, icon::GEAR, "Audio settings", DIM).clicked() {
                         self.configure = true;
                     }
-                    if self.tray && tool(ui, icon::TRAY, "Свернуть в трей", DIM).clicked()
-                    {
+                    if self.tray && tool(ui, icon::TRAY, "Minimize to tray", DIM).clicked() {
                         if cfg!(target_os = "linux")
                             && std::env::var_os("WAYLAND_DISPLAY").is_some()
                         {
@@ -634,7 +631,7 @@ impl App {
                         self.tabs.get_mut(&id),
                         live.views.get(&id).and_then(|v| v.state.room()),
                     ) {
-                        if tool(ui, icon::FOLDER, "Файлы канала", MINT).clicked() {
+                        if tool(ui, icon::FOLDER, "Channel files", MINT).clicked() {
                             e.tab.files.open(room.id);
                         }
                     }
@@ -684,14 +681,12 @@ impl App {
                                 {
                                     select = Some(n);
                                 }
-                                if tool(ui, icon::X, "Закрыть вкладку", DIM).clicked()
-                                {
+                                if tool(ui, icon::X, "Close tab", DIM).clicked() {
                                     close = Some(n);
                                 }
                                 ui.separator();
                             }
-                            if tool(ui, icon::PLUS, "Подключиться к серверу", DIM).clicked()
-                            {
+                            if tool(ui, icon::PLUS, "Connect to server", DIM).clicked() {
                                 self.login = Some(Login::default());
                             }
                         })
@@ -722,14 +717,13 @@ impl App {
                                 if !l.server.fingerprint.is_empty() {
                                     ui.colored_label(
                                         RED,
-                                        "Сертификат изменился! Прежний отпечаток:",
+                                        "Certificate changed! Previous fingerprint:",
                                     );
                                     ui.monospace(&l.server.fingerprint);
                                 }
-                                ui.label("Полученный BLAKE3 · сверьте по независимому каналу");
+                                ui.label("Received BLAKE3 · verify via an independent channel");
                                 ui.monospace(pin);
-                                if primary(ui, "Отпечаток совпадает · продолжить")
-                                {
+                                if primary(ui, "Fingerprint matches · continue") {
                                     l.server.fingerprint = pin.clone();
                                     self.close(self.selected);
                                     self.connect(l);
@@ -737,25 +731,24 @@ impl App {
                                     return;
                                 }
                             }
-                            if e.failed && ui.button("Изменить подключение…").clicked()
-                            {
+                            if e.failed && ui.button("Edit connection…").clicked() {
                                 self.close(self.selected);
                                 self.login = Some(l);
-                            } else if ui.button("Закрыть вкладку").clicked() {
+                            } else if ui.button("Close tab").clicked() {
                                 self.close(self.selected);
                             }
                         } else {
                             ui.label(Text::new(icon::WAVEFORM).size(44.).color(ACCENT));
                             ui.label(Text::new("Caber").size(26.).strong());
                             ui.add_space(4.);
-                            ui.colored_label(DIM, "Введите адрес сервера или выберите закладку");
+                            ui.colored_label(DIM, "Enter a server address or select a bookmark");
                             ui.add_space(16.);
-                            if primary(ui, "Подключиться к серверу    Ctrl+K") {
+                            if primary(ui, "Connect to Server    Ctrl+K") {
                                 self.login = Some(Login::default());
                             }
                             ui.add_space(16.);
                             if !self.prefs.servers.is_empty() {
-                                ui.colored_label(DIM, "Закладки");
+                                ui.colored_label(DIM, "Bookmarks");
                             }
                             for (name, b) in &self.prefs.servers {
                                 if ui
@@ -803,10 +796,10 @@ impl App {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if let Some(stats) = live.stats.get(&id) {
-                    ui.colored_label(GREEN, format!("{} Подключено", icon::RECORD));
+                    ui.colored_label(GREEN, format!("{} Connected", icon::RECORD));
                     ui.separator();
                     ui.label(format!(
-                        "{} мс   ·   Потери {}/{}   ·   Вход {} КБ   Выход {} КБ",
+                        "{} ms   ·   Loss {}/{}   ·   In {} KB   Out {} KB",
                         stats.path.rtt.as_millis(),
                         stats.path.lost_packets,
                         stats.path.sent_packets,
@@ -815,17 +808,17 @@ impl App {
                     ));
                     ctx.request_repaint_after(Duration::from_secs(2));
                 } else {
-                    ui.colored_label(DIM, "Нет соединения");
+                    ui.colored_label(DIM, "Disconnected");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.colored_label(
                         DIM,
                         if live.metrics.is_none() {
-                            "Без аудио"
+                            "No audio"
                         } else if live.status.muted || live.status.away || live.status.deafened {
-                            "Микрофон выключен"
+                            "Mic muted"
                         } else {
-                            "Аудио активно"
+                            "Audio active"
                         },
                     );
                     ui.separator();
