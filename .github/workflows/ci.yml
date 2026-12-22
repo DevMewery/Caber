@@ -1,0 +1,106 @@
+name: SorceryVoice
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config clang libclang-dev \
+            libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libpulse-dev \
+            libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
+            zip unzip shellcheck
+      - name: Rust stable
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup override set stable
+      - name: Formatting and lint
+        if: runner.os == 'Linux'
+        run: |
+          shellcheck build.sh scripts/smoke.sh
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Workspace tests
+        run: cargo test --locked --workspace
+      - name: Linux release and archive smoke test
+        if: runner.os == 'Linux'
+        run: |
+          ./build.sh linux
+          ./scripts/smoke.sh linux dist/SorceryVoice-*-linux-x64.zip
+          ./build.sh source
+          unzip -q dist/*-source.zip -d "$RUNNER_TEMP/sources"
+          cd "$RUNNER_TEMP/sources/SorceryVoice"
+          cargo metadata --locked --no-deps --format-version 1 >/dev/null
+      - name: Windows release and archive smoke test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./build.ps1
+          $zip = Get-Item dist/*-windows-x64.zip
+          $expected = (Get-Content "$($zip.FullName).sha256").Split(' ')[0]
+          if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'SorceryVoice smoke'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dir
+          foreach ($bin in 'sorcery-server','sorcery-server-manager','sorcery-client') {
+            $proc = Start-Process -FilePath "$dir/$bin.exe" -ArgumentList '--version' -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw "$bin failed: $($proc.ExitCode)" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SorceryVoice-${{ runner.os }}-x64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+
+  headless:
+    name: Linux headless (Rust 1.85.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Check server dependency boundary
+        run: |
+          rustup override set 1.85.1
+          cargo tree --locked --no-default-features -p sorcery-server -p sorcery-server-manager \
+            --edges normal --prefix none > "$RUNNER_TEMP/dependencies"
+          if grep -E '^(eframe|egui|winit|cpal|sorcery-audio|sorcery-client|rfd) ' "$RUNNER_TEMP/dependencies"; then
+            echo 'Desktop dependency in a headless target' >&2
+            exit 1
+          fi
+      - name: Build and verify server and VPS packages
+        run: |
+          cargo test --locked --no-default-features -p sorcery-server -p sorcery-server-manager
+          ./build.sh server
+          ./build.sh vps
+          ./scripts/smoke.sh server dist/*-server-linux-x64.zip
+          ./scripts/smoke.sh vps dist/*-vps-linux-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SorceryVoice-headless-x64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error

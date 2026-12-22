@@ -1,0 +1,17 @@
+/target/
+/dist/
+admin.key
+key.der
+server.db*
+server.log
+admin.addr
+profile.lock
+*.sorceryid
+*.sorcerybak
+cert.der
+*.pem
+*.pfx
+.env
+.env.*
+client.toml
+audio.toml

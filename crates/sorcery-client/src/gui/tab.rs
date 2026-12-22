@@ -1,0 +1,904 @@
+use super::*;
+use std::collections::BTreeSet;
+
+pub(super) struct Link<'a> {
+    pub id: u64,
+    pub view: &'a View,
+    pub live: &'a Live,
+    pub tx: &'a mpsc::UnboundedSender<Cmd>,
+}
+impl Link<'_> {
+    fn send(&self, p: C) {
+        let _ = self.tx.send(Cmd::Packet(self.id, self.view.generation, p));
+    }
+    fn whisper(&self, targets: Vec<WhisperTarget>) {
+        let _ = self
+            .tx
+            .send(Cmd::Whisper(self.id, self.view.generation, targets));
+    }
+}
+#[derive(Default, PartialEq, Copy, Clone)]
+enum Item {
+    #[default]
+    Server,
+    Channel(u32),
+    User(u32),
+}
+#[derive(Copy, Clone)]
+enum Prompt {
+    Key,
+    Rename,
+    Join(u32),
+    Poke(u32),
+    Kick(u32, ScopeKind),
+    Ban(Uid),
+}
+#[derive(Copy, Clone)]
+enum ScopeKind {
+    Server,
+    Channel(u32),
+}
+impl Prompt {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Key => "Ключ привилегий",
+            Self::Rename => "Новый никнейм",
+            Self::Join(_) => "Пароль канала",
+            Self::Poke(_) => "Позвать участника",
+            Self::Kick(..) => "Исключить · причина",
+            Self::Ban(_) => "Блокировка UID · причина",
+        }
+    }
+    fn packet(self, text: String, minutes: u32) -> C {
+        match self {
+            Self::Key => C::UsePrivilegeKey(text),
+            Self::Rename => C::Rename(text),
+            Self::Join(channel) => C::Join {
+                channel,
+                password: Some(text),
+            },
+            Self::Poke(id) => C::Poke(id, text),
+            Self::Kick(session, kind) => C::Kick {
+                session,
+                scope: match kind {
+                    ScopeKind::Channel(c) => Scope::Channel(c),
+                    ScopeKind::Server => Scope::Server,
+                },
+                reason: text,
+            },
+            Self::Ban(uid) => C::Ban(Ban {
+                target: BanTarget::User(uid),
+                reason: text,
+                expires_unix_s: (minutes != 0).then(|| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs()
+                        + 60 * u64::from(minutes)
+                }),
+            }),
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Tab {
+    admin: Option<Admin>,
+    pub files: files::Files,
+    pub info: Option<ConnectionInfo>,
+    prompt: Option<(Prompt, String, u32)>,
+    selection: Item,
+    folded: BTreeSet<u32>,
+    log: VecDeque<String>,
+    chat: Option<Chat>,
+    private: BTreeMap<u32, String>,
+    unread: BTreeSet<u32>,
+    drafts: BTreeMap<String, String>,
+    last: u64,
+    targets: Vec<WhisperTarget>,
+    whisper_open: bool,
+    icons: BTreeMap<u32, (Vec<u8>, egui::TextureHandle)>,
+}
+fn nick(s: &State, id: u32) -> String {
+    s.members
+        .get(&id)
+        .map_or_else(|| format!("#{id}"), |m| m.nick.clone())
+}
+fn spacer(c: &Channel) -> Option<&str> {
+    let (tag, name) = c.name.split_once(']')?;
+    ["[spacer", "[cspacer", "[rspacer", "[lspacer", "[*spacer"]
+        .iter()
+        .any(|prefix| tag.starts_with(prefix))
+        .then_some(name.trim())
+}
+fn conversation(me: u32, sender: u32, chat: &Chat) -> Chat {
+    match chat {
+        Chat::Private(_) if sender != me => Chat::Private(sender),
+        _ => chat.clone(),
+    }
+}
+impl Tab {
+    pub fn changed(&mut self, s: &State) -> bool {
+        let mut changed = false;
+        let count = s.message_count.saturating_sub(self.last) as usize;
+        self.last = s.message_count;
+        for (sender, chat, _, _) in s.history.iter().skip(s.history.len().saturating_sub(count)) {
+            if *sender != s.session {
+                changed = true;
+                if matches!(chat, Chat::Private(_)) {
+                    self.private.insert(*sender, nick(s, *sender));
+                    self.unread.insert(*sender);
+                }
+            }
+        }
+        changed
+    }
+    pub fn log(&mut self, line: String) {
+        if self.log.len() >= 100 {
+            self.log.pop_front();
+        }
+        self.log.push_back(line);
+    }
+    fn ask(&mut self, p: Prompt) {
+        self.prompt = Some((p, String::new(), 0));
+    }
+    pub fn menus(&mut self, ui: &mut Ui, s: &State, send: &mut dyn FnMut(C)) {
+        ui.menu_button("Сервер", |ui| {
+            if menu(ui, "Сменить никнейм…") {
+                self.ask(Prompt::Rename);
+            }
+            if menu(ui, "Использовать ключ привилегий…") {
+                self.ask(Prompt::Key);
+            }
+            if menu(ui, "Новый канал…") {
+                self.admin = Some(Admin::channel(s, None, None));
+            }
+            if menu(ui, "Группы и права…") {
+                self.admin = Some(Admin::groups());
+            }
+            if menu(ui, "Блокировки…") {
+                send(C::ListBans);
+                self.admin = Some(Admin::bans());
+            }
+            if menu(ui, "Список шёпота…") {
+                self.whisper_open = true;
+            }
+        });
+    }
+    fn join(&mut self, l: &Link, c: &Channel) {
+        if c.locked {
+            self.ask(Prompt::Join(c.id));
+        } else {
+            l.send(C::Join {
+                channel: c.id,
+                password: None,
+            });
+        }
+    }
+    fn user_menu(&mut self, ui: &mut Ui, l: &Link, m: &Member) {
+        let s = &l.view.state;
+        let id = m.session;
+        ui.strong(&m.nick);
+        if menu(ui, "Копировать UID") {
+            ui.ctx().copy_text(m.uid.to_string());
+        }
+        if menu(ui, "Статистика соединения") {
+            self.selection = Item::User(id);
+            l.send(C::Inspect(id));
+        }
+        if id == s.session {
+            if menu(ui, "Сменить никнейм…") {
+                self.ask(Prompt::Rename);
+            }
+        } else {
+            if menu(ui, "Личное сообщение") {
+                self.private.insert(id, m.nick.clone());
+                self.chat = Some(Chat::Private(id));
+            }
+            if menu(ui, "Позвать…") {
+                self.ask(Prompt::Poke(id));
+            }
+            if menu(ui, "Шептать участнику") {
+                self.targets = vec![WhisperTarget::User(m.uid)];
+                l.whisper(self.targets.clone());
+            }
+            if menu(ui, "Громкость участника") {
+                self.selection = Item::User(id);
+            }
+            ui.separator();
+            if menu(
+                ui,
+                if m.talk_granted {
+                    "Забрать слово"
+                } else {
+                    "Дать слово"
+                },
+            ) {
+                l.send(C::GrantTalk(id, !m.talk_granted));
+            }
+            ui.menu_button("Переместить", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(280.)
+                    .show(ui, |ui| {
+                        for c in s.channels.values() {
+                            if menu(ui, &c.name) {
+                                l.send(C::Move(id, c.id));
+                            }
+                        }
+                    });
+            });
+            if menu(ui, "Исключить из канала…") {
+                self.ask(Prompt::Kick(id, ScopeKind::Channel(m.channel)));
+            }
+            if menu(ui, "Исключить с сервера…") {
+                self.ask(Prompt::Kick(id, ScopeKind::Server));
+            }
+            if menu(ui, "Заблокировать…") {
+                self.ask(Prompt::Ban(m.uid));
+            }
+        }
+        ui.menu_button("Членство в группах", |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(300.)
+                .show(ui, |ui| {
+                    for g in s.groups.values() {
+                        let mut enabled = m.groups.contains(&g.id);
+                        if ui
+                            .checkbox(&mut enabled, format!("{} · #{}", g.name, g.id))
+                            .changed()
+                        {
+                            l.send(C::SetMembership {
+                                uid: m.uid,
+                                group: g.id,
+                                enabled,
+                            });
+                        }
+                    }
+                });
+        });
+    }
+    fn member(&mut self, ui: &mut Ui, l: &Link, m: &Member) {
+        let id = m.session;
+        let me = id == l.view.state.session;
+        let talking = l.live.speaking.contains(&(l.id, id));
+        let glyph = if talking {
+            icon::WAVEFORM
+        } else if m.status.away {
+            icon::MOON
+        } else if m.status.deafened {
+            icon::SPEAKER_SLASH
+        } else if m.status.muted {
+            icon::MICROPHONE_SLASH
+        } else {
+            icon::USER
+        };
+        let color = if talking { GREEN } else { DIM };
+        ui.horizontal(|ui| {
+            ui.add_space(24.);
+            ui.colored_label(color, Text::new(glyph).size(16.));
+            let r = ui.selectable_label(
+                self.selection == Item::User(id),
+                Text::new(if me {
+                    format!("{} (вы)", m.nick)
+                } else {
+                    m.nick.clone()
+                })
+                .color(if talking { GREEN } else { INK }),
+            );
+            if r.clicked() || r.secondary_clicked() {
+                self.selection = Item::User(id);
+            }
+            if r.double_clicked() && !me {
+                self.chat = Some(Chat::Private(id));
+                self.private.insert(id, m.nick.clone());
+            }
+            r.context_menu(|ui| self.user_menu(ui, l, m));
+            if m.talk_granted {
+                ui.colored_label(GREEN, icon::MICROPHONE)
+                    .on_hover_text("Дано слово");
+            }
+            for group in m.groups.iter().filter_map(|g| l.view.state.groups.get(g)) {
+                if let Some(data) = &group.icon {
+                    if self
+                        .icons
+                        .get(&group.id)
+                        .is_none_or(|(pixels, _)| pixels != data)
+                    {
+                        let img = egui::ColorImage::from_rgba_unmultiplied([16, 16], data);
+                        self.icons.insert(
+                            group.id,
+                            (
+                                data.clone(),
+                                ui.ctx().load_texture(
+                                    &group.name,
+                                    img,
+                                    egui::TextureOptions::LINEAR,
+                                ),
+                            ),
+                        );
+                    }
+                    ui.image((self.icons[&group.id].1.id(), egui::vec2(16., 16.)))
+                        .on_hover_text(&group.name);
+                }
+            }
+        });
+    }
+    fn tree(&mut self, ui: &mut Ui, l: &Link) {
+        ui.spacing_mut().item_spacing = egui::vec2(4., 2.);
+        ui.spacing_mut().button_padding = egui::vec2(6., 3.);
+        let s = &l.view.state;
+        self.icons
+            .retain(|id, _| s.groups.get(id).is_some_and(|g| g.icon.is_some()));
+        let root = ui.selectable_label(
+            self.selection == Item::Server,
+            Text::new(format!("{}  {}", icon::BROADCAST, s.name))
+                .color(INK)
+                .strong(),
+        );
+        if root.clicked() {
+            self.selection = Item::Server;
+        }
+        root.context_menu(|ui| {
+            if menu(ui, "Создать канал…") {
+                self.admin = Some(Admin::channel(s, None, None));
+            }
+            if menu(ui, "Группы и права…") {
+                self.admin = Some(Admin::groups());
+            }
+            if menu(ui, "Ключ привилегий…") {
+                self.ask(Prompt::Key);
+            }
+        });
+        let mut children = BTreeMap::new();
+        let mut members = BTreeMap::new();
+        for c in s.channels.values() {
+            children
+                .entry(c.parent.filter(|p| s.channels.contains_key(p)))
+                .or_insert_with(Vec::new)
+                .push(c);
+        }
+        for m in s.members.values() {
+            members.entry(m.channel).or_insert_with(Vec::new).push(m);
+        }
+        for v in children.values_mut() {
+            v.sort_by_key(|c| (c.order, c.id));
+        }
+        let mut stack = vec![(None, 0)];
+        while let Some((parent, depth)) = stack.pop() {
+            if let Some(id) = parent {
+                let c = &s.channels[&id];
+                let folded = self.folded.contains(&id);
+                let inside = s.me().is_some_and(|m| m.channel == id);
+                let peers = members.get(&id);
+                ui.horizontal(|ui| {
+                    ui.add_space(12. * depth.min(20) as f32);
+                    if let Some(name) = spacer(c) {
+                        let label = if c.name.starts_with("[*spacer") {
+                            name.repeat(8)
+                        } else {
+                            name.to_owned()
+                        };
+                        let font = egui::FontId::proportional(13.);
+                        let text = ui.painter().layout_no_wrap(label, font, LILAC);
+                        let width = ui
+                            .clip_rect()
+                            .width()
+                            .min(ui.available_width())
+                            .max(text.size().x + 20.);
+                        let (rect, r) =
+                            ui.allocate_exact_size(egui::vec2(width, 22.), egui::Sense::click());
+                        let x = if c.name.starts_with("[lspacer") {
+                            rect.left() + 4.
+                        } else if c.name.starts_with("[rspacer") {
+                            rect.right() - text.size().x - 4.
+                        } else {
+                            rect.center().x - text.size().x / 2.
+                        };
+                        let y = rect.center().y;
+                        let stroke = egui::Stroke::new(
+                            1_f32,
+                            if r.hovered() || self.selection == Item::Channel(id) {
+                                ACCENT
+                            } else {
+                                Color::from_rgb(67, 58, 98)
+                            },
+                        );
+                        if x > rect.left() + 8. {
+                            ui.painter().hline(rect.left()..=x - 7., y, stroke);
+                        }
+                        let end = x + text.size().x + 7.;
+                        if end < rect.right() {
+                            ui.painter().hline(end..=rect.right(), y, stroke);
+                        }
+                        ui.painter()
+                            .galley(egui::pos2(x, y - text.size().y / 2.), text, LILAC);
+                        if r.clicked() {
+                            self.selection = Item::Channel(id);
+                        }
+                        r.context_menu(|ui| {
+                            if menu(ui, "Изменить разделитель…") {
+                                self.admin = Some(Admin::channel(s, Some(id), c.parent));
+                            }
+                        });
+                        return;
+                    }
+                    let size = egui::vec2(22., 24.);
+                    if peers.is_some() || children.contains_key(&parent) {
+                        let glyph = if folded {
+                            icon::CARET_RIGHT
+                        } else {
+                            icon::CARET_DOWN
+                        };
+                        if ui
+                            .add_sized(
+                                size,
+                                egui::Button::new(Text::new(glyph).color(DIM).size(12.))
+                                    .frame(false),
+                            )
+                            .on_hover_text(if folded {
+                                "Развернуть"
+                            } else {
+                                "Свернуть"
+                            })
+                            .clicked()
+                            && !self.folded.remove(&id)
+                        {
+                            self.folded.insert(id);
+                        }
+                    } else {
+                        ui.allocate_space(size);
+                    }
+                    let glyph = if c.locked {
+                        icon::LOCK
+                    } else {
+                        icon::SPEAKER_HIGH
+                    };
+                    ui.colored_label(if inside { LILAC } else { DIM }, Text::new(glyph).size(16.));
+                    let r = ui
+                        .selectable_label(
+                            self.selection == Item::Channel(id),
+                            if inside {
+                                Text::new(&c.name).color(LILAC).strong()
+                            } else {
+                                Text::new(&c.name).color(INK)
+                            },
+                        )
+                        .on_hover_text(&c.topic);
+                    if r.clicked() || r.secondary_clicked() {
+                        self.selection = Item::Channel(id);
+                    }
+                    if r.double_clicked() {
+                        self.join(l, c);
+                    }
+                    r.context_menu(|ui| {
+                        if menu(ui, "Войти") {
+                            self.join(l, c);
+                        }
+                        if menu(ui, "Подписаться") {
+                            l.send(C::Subscribe(id, true));
+                        }
+                        if menu(ui, "Отписаться") {
+                            l.send(C::Subscribe(id, false));
+                        }
+                        if menu(ui, "Файлы…") {
+                            self.files.open(id);
+                        }
+                        if menu(ui, "Шептать в канал") {
+                            self.targets = vec![WhisperTarget::Channel(id)];
+                            l.whisper(self.targets.clone());
+                        }
+                        ui.separator();
+                        if menu(ui, "Создать подканал…") {
+                            self.admin = Some(Admin::channel(s, None, Some(id)));
+                        }
+                        if menu(ui, "Изменить или удалить…") {
+                            self.admin = Some(Admin::channel(s, Some(id), c.parent));
+                        }
+                    });
+                    let count = peers.map_or(0, Vec::len);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(8.);
+                        ui.colored_label(
+                            if inside { LILAC } else { DIM },
+                            Text::new(count.to_string()).monospace(),
+                        )
+                        .on_hover_text("Видимые участники канала");
+                    });
+                });
+                if folded {
+                    continue;
+                }
+                if let Some(peers) = peers {
+                    for m in peers {
+                        ui.horizontal(|ui| {
+                            ui.add_space(12. * depth.min(20) as f32);
+                            self.member(ui, l, m);
+                        });
+                    }
+                }
+            }
+            if let Some(list) = children.get(&parent) {
+                for c in list.iter().rev() {
+                    stack.push((Some(c.id), depth + 1));
+                }
+            }
+        }
+    }
+    fn details(&mut self, ui: &mut Ui, l: &Link, prefs: &Preferences) -> Option<(Uid, u16)> {
+        let s = &l.view.state;
+        ui.add_space(8.);
+        match self.selection {
+            Item::Channel(id) => {
+                if let Some(c) = s.channels.get(&id) {
+                    ui.heading(&c.name);
+                    ui.colored_label(
+                        DIM,
+                        format!(
+                            "Канал #{id}    ·    Opus {:?}    ·    {} кбит/с",
+                            c.profile, c.bitrate_kbps
+                        ),
+                    );
+                    ui.separator();
+                    ui.label(&c.topic);
+                    ui.label(format!(
+                        "Мест: {}     Пароль: {}",
+                        c.slots.map_or("без ограничения".into(), |v| v.to_string()),
+                        if c.locked { "да" } else { "нет" }
+                    ));
+                    ui.horizontal_wrapped(|ui| {
+                        if spacer(c).is_none() && primary(ui, "Войти в канал") {
+                            self.join(l, c);
+                        }
+                        if ui.button("Файлы").clicked() {
+                            self.files.open(id);
+                        }
+                        if ui.button("Изменить").clicked() {
+                            self.admin = Some(Admin::channel(s, Some(id), c.parent));
+                        }
+                    });
+                } else {
+                    ui.weak("Канал удалён");
+                }
+            }
+            Item::User(id) => {
+                if let Some(m) = s.members.get(&id) {
+                    ui.heading(&m.nick);
+                    ui.colored_label(
+                        DIM,
+                        format!(
+                            "Сессия #{id}    ·    {}",
+                            s.channels.get(&m.channel).map_or("—", |c| &c.name)
+                        ),
+                    );
+                    ui.monospace(m.uid.to_string());
+                    ui.label(
+                        m.groups
+                            .iter()
+                            .filter_map(|g| s.groups.get(g))
+                            .map(|g| g.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join("  /  "),
+                    );
+                    if id != s.session {
+                        let mut v = *prefs.volume.get(&m.uid.to_string()).unwrap_or(&100);
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut v, 0..=200)
+                                    .suffix(" %")
+                                    .text("Громкость"),
+                            )
+                            .changed()
+                        {
+                            return Some((m.uid, v));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Статистика").clicked() {
+                            l.send(C::Inspect(id));
+                        }
+                        ui.menu_button("Действия", |ui| self.user_menu(ui, l, m));
+                    });
+                    if let Some(i) = self
+                        .info
+                        .as_ref()
+                        .filter(|i| i.session == id && i.uid == m.uid)
+                    {
+                        ui.label(format!("{}  ·  {} с  ·  {} бит/с\nPing {:.1} мс  ·  Джиттер {:.1} мс  ·  Потери {:.2} %",i.os,i.uptime_s,i.bitrate_bps,i.ping_us as f32/1000.,i.jitter_us as f32/1000.,i.loss_basis_points as f32/100.));
+                    }
+                } else {
+                    ui.weak("Участник вышел");
+                }
+            }
+            Item::Server => {
+                ui.heading(&s.name);
+                ui.colored_label(
+                    DIM,
+                    format!(
+                        "{}  Видно участников: {}   ·   Мест: {}   ·   Каналов: {}",
+                        icon::USERS,
+                        s.members.len(),
+                        s.slots,
+                        s.channels.len()
+                    ),
+                );
+                if !s.message.is_empty() {
+                    ui.add_space(12.);
+                    ui.label(&s.message);
+                }
+                if let (Some(me), Some(room)) = (s.me(), s.room()) {
+                    section(ui, "Текущий канал");
+                    ui.colored_label(
+                        LILAC,
+                        format!("{}   {}    /    {}", icon::HEADPHONES, me.nick, room.name),
+                    );
+                    ui.colored_label(
+                        DIM,
+                        format!(
+                            "Opus {:?}   ·   {} кбит/с   ·   QUIC / TLS 1.3",
+                            room.profile, room.bitrate_kbps
+                        ),
+                    );
+                }
+                ui.add_space(12.);
+                if ui.button("Использовать ключ привилегий…").clicked()
+                {
+                    self.ask(Prompt::Key);
+                }
+            }
+        }
+        None
+    }
+    fn chat(&mut self, ui: &mut Ui, l: &Link) {
+        let s = &l.view.state;
+        let room = s.me().map_or(Chat::Server, |m| Chat::Channel(m.channel));
+        if self.chat.is_none() || matches!(self.chat, Some(Chat::Channel(_))) {
+            self.chat = Some(room.clone());
+        }
+        egui::ScrollArea::horizontal()
+            .id_salt("chats")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(self.chat == Some(Chat::Server), "Сервер")
+                        .clicked()
+                    {
+                        self.chat = Some(Chat::Server);
+                    }
+                    if ui
+                        .selectable_label(
+                            self.chat.as_ref() == Some(&room),
+                            format!("{}  {}", icon::CHAT, s.room().map_or("Канал", |c| &c.name)),
+                        )
+                        .clicked()
+                    {
+                        self.chat = Some(room);
+                    }
+                    let mut closed = None;
+                    for (&id, name) in &self.private {
+                        if ui
+                            .selectable_label(
+                                self.chat == Some(Chat::Private(id)),
+                                Text::new(name).color(if self.unread.contains(&id) {
+                                    GREEN
+                                } else {
+                                    LILAC
+                                }),
+                            )
+                            .clicked()
+                        {
+                            self.chat = Some(Chat::Private(id));
+                        }
+                        if tool(ui, icon::X, "Закрыть личный чат", DIM).clicked() {
+                            closed = Some(id);
+                        }
+                    }
+                    if let Some(id) = closed {
+                        self.private.remove(&id);
+                        self.unread.remove(&id);
+                        if self.chat == Some(Chat::Private(id)) {
+                            self.chat = None;
+                        }
+                    }
+                })
+            });
+        let chat = self.chat.clone().unwrap_or(Chat::Server);
+        if let Chat::Private(id) = chat {
+            self.unread.remove(&id);
+        }
+        let key = format!("{chat:?}");
+        ui.separator();
+        let height = (ui.available_height() - 40.).max(40.);
+        ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt((l.id, &key))
+                .stick_to_bottom(true)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (sender, target, text, time) in &s.history {
+                        if conversation(s.session, *sender, target) != chat {
+                            continue;
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(
+                                DIM,
+                                format!("{:02}:{:02}", time / 3600000 % 24, time / 60000 % 60),
+                            )
+                            .on_hover_text("UTC");
+                            ui.colored_label(
+                                if *sender == s.session { DIM } else { INK },
+                                format!("{}:", nick(s, *sender)),
+                            );
+                            ui.label(text);
+                        });
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            let draft = self.drafts.entry(key).or_default();
+            let input = ui.add(
+                egui::TextEdit::singleline(draft)
+                    .margin(egui::Margin::symmetric(10, 7))
+                    .hint_text("Написать сообщение…")
+                    .desired_width((ui.available_width() - 60.).max(80.)),
+            );
+            let go = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (tool(ui, icon::PAPER_PLANE_RIGHT, "Отправить · Enter", LILAC).clicked() || go)
+                && !draft.trim().is_empty()
+            {
+                if draft.len() <= 8192 {
+                    l.send(C::Message(chat, std::mem::take(draft)));
+                } else {
+                    self.log("Сообщение длиннее 8192 байт".into());
+                }
+                input.request_focus();
+            }
+        });
+    }
+    fn dialogs(&mut self, ctx: &egui::Context, l: &Link) {
+        let s = &l.view.state;
+        let mut send = |p| l.send(p);
+        self.files.show(ctx, s, l.view.transfers.clone(), &mut send);
+        if let Some(a) = &mut self.admin {
+            if !a.show(ctx, s, &mut send) {
+                self.admin = None;
+            }
+        }
+        if let Some((kind, text, minutes)) = &mut self.prompt {
+            let mut open = true;
+            let mut go = false;
+            egui::Window::new(kind.title())
+                .open(&mut open)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    let input = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .password(matches!(kind, Prompt::Key | Prompt::Join(_)))
+                            .desired_width(345.),
+                    );
+                    if matches!(kind, Prompt::Ban(_)) {
+                        ui.add(egui::DragValue::new(minutes).suffix(" мин · 0 навсегда"));
+                    }
+                    go = primary(ui, "Подтвердить")
+                        || input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                });
+            if go {
+                l.send(kind.packet(std::mem::take(text), *minutes));
+            }
+            if go || !open {
+                self.prompt = None;
+            }
+        }
+        let mut open = self.whisper_open;
+        egui::Window::new("Список шёпота")
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(format!("Выбрано: {} / 256", self.targets.len()));
+                egui::ScrollArea::vertical()
+                    .max_height(300.)
+                    .show(ui, |ui| {
+                        let mut target = |t, label: String| {
+                            let mut yes = self.targets.contains(&t);
+                            if ui.checkbox(&mut yes, label).changed() {
+                                if yes && self.targets.len() < 256 {
+                                    self.targets.push(t);
+                                } else {
+                                    self.targets.retain(|v| *v != t);
+                                }
+                            }
+                        };
+                        for m in s.members.values().filter(|m| m.session != s.session) {
+                            target(WhisperTarget::User(m.uid), format!("Участник · {}", m.nick));
+                        }
+                        for c in s.channels.values() {
+                            target(WhisperTarget::Channel(c.id), format!("Канал · {}", c.name));
+                        }
+                        for g in s.groups.values() {
+                            target(WhisperTarget::Group(g.id), format!("Группа · {}", g.name));
+                        }
+                    });
+                if primary(ui, "Применить список") {
+                    l.whisper(self.targets.clone());
+                }
+                if ui.button("Отключить и очистить").clicked() {
+                    self.targets.clear();
+                    l.whisper(vec![]);
+                }
+            });
+        self.whisper_open = open;
+    }
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        l: &Link,
+        prefs: &Preferences,
+    ) -> Option<(Uid, u16)> {
+        egui::TopBottomPanel::bottom("chat")
+            .resizable(true)
+            .default_height(218.)
+            .height_range(140. ..=ctx.screen_rect().height() * 0.55)
+            .show(ctx, |ui| self.chat(ui, l));
+        egui::SidePanel::left("channels")
+            .resizable(true)
+            .default_width(345.)
+            .width_range(210. ..=ctx.screen_rect().width() * 0.62)
+            .show(ctx, |ui| {
+                egui::ScrollArea::both()
+                    .id_salt(("tree", l.id))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.tree(ui, l));
+            });
+        let result = egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(&ctx.style())
+                    .fill(BG)
+                    .inner_margin(16),
+            )
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(("details", l.id))
+                    .show(ui, |ui| {
+                        if let Some(line) = self.log.back() {
+                            ui.colored_label(DIM, line);
+                            ui.collapsing("Журнал сервера", |ui| {
+                                for line in self.log.iter().rev() {
+                                    ui.label(line);
+                                }
+                            });
+                        }
+                        self.details(ui, l, prefs)
+                    })
+                    .inner
+            })
+            .inner;
+        self.dialogs(ctx, l);
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unread_tracks_messages_even_with_same_timestamp() {
+        let mut tab = Tab::default();
+        let mut state = State {
+            session: 7,
+            ..Default::default()
+        };
+        for id in [8, 9, 8] {
+            state
+                .history
+                .push_back((id, Chat::Private(7), "hi".into(), 123));
+            state.message_count += 1;
+            assert!(tab.changed(&state));
+            assert!(!tab.changed(&state));
+        }
+        assert_eq!(tab.unread, BTreeSet::from([8, 9]));
+    }
+    #[test]
+    fn private_threads_follow_peer_not_destination() {
+        assert_eq!(conversation(7, 9, &Chat::Private(7)), Chat::Private(9));
+        assert_eq!(conversation(7, 7, &Chat::Private(9)), Chat::Private(9));
+        assert_ne!(conversation(7, 8, &Chat::Private(7)), Chat::Private(9));
+        assert_eq!(conversation(7, 8, &Chat::Channel(7)), Chat::Channel(7));
+    }
+}

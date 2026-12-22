@@ -1,0 +1,4 @@
+[env]
+# pkg-config can report success with only a shared libopus installed.
+OPUS_NO_PKG = { value = "1", force = true }
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"

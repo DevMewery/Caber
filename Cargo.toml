@@ -1,0 +1,45 @@
+[workspace]
+members = ["crates/*"]
+exclude = ["vendor/pulseaudio"]
+resolver = "3"
+
+[patch.crates-io]
+pulseaudio = { path = "vendor/pulseaudio" }
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.dependencies]
+sorcery-proto = { path = "crates/sorcery-proto" }
+cpal = "0.18.2"
+rtrb = "0.3"
+nnnoiseless = { version = "0.5.2", default-features = false }
+audiopus = "0.3.0-rc.0"
+audiopus_sys = { version = "0.2.2", features = ["static"] }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+blake3 = "1"
+ed25519-dalek = { version = "2.2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+directories = "6"
+thiserror = "2"
+zeroize = "1"
+serde-big-array = "0.5"
+chacha20poly1305 = "0.10"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.release.package.nnnoiseless]
+opt-level = 3
+
+[profile.release.package.sorcery-audio]
+opt-level = 3
+
+[profile.release.package.sorcery-ui]
+opt-level = 3
