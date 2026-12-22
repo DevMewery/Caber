@@ -104,3 +104,43 @@ jobs:
             dist/*.zip
             dist/*.zip.sha256
           if-no-files-found: error
+
+  android:
+    name: Android APK (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Android build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config clang libclang-dev
+      - name: Rust stable & Android target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          rustup target add aarch64-linux-android
+          cargo install cargo-apk --locked
+      - name: Build Android APK
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1):$PATH"
+          export CMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake"
+          export ANDROID_ABI=arm64-v8a
+          export ANDROID_PLATFORM=android-24
+          cargo apk build --release --locked -p caber-android
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          mkdir -p dist
+          apk=$(find target/release/apk -name "*.apk" | head -n 1)
+          test -n "$apk"
+          cp "$apk" "dist/Caber-${version}-android-arm64.apk"
+          (cd dist && sha256sum "Caber-${version}-android-arm64.apk" > "Caber-${version}-android-arm64.apk.sha256" && sha256sum -c "Caber-${version}-android-arm64.apk.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Caber-Android-arm64
+          path: |
+            dist/*.apk
+            dist/*.apk.sha256
+          if-no-files-found: error

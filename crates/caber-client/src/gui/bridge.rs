@@ -61,15 +61,15 @@ impl Bridge {
     pub fn new(
         ctx: egui::Context,
         id: Identity,
-        desktop: Option<String>,
+        desktop: Option<desktop::Hotkeys>,
         volume: BTreeMap<String, u16>,
     ) -> Self {
         let (tx, commands) = mpsc::unbounded_channel();
         let (events, rx) = mpsc::unbounded_channel();
         let (publish, live) = watch::channel(Live::default());
         let (keys, actions) = mpsc::unbounded_channel();
-        if let Some(key) = desktop {
-            desktop::start(keys, key);
+        if let Some(hotkeys) = desktop {
+            desktop::start(keys, hotkeys);
         }
         let rt = tokio::runtime::Handle::current();
         let thread = std::thread::spawn(move || {

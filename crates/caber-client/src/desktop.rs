@@ -1,6 +1,29 @@
 use anyhow::Result;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub ptt: String,
+    pub mute: String,
+    pub deafen: String,
+    pub away: String,
+    pub next_server: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            ptt: "F8".into(),
+            mute: "Ctrl+Shift+M".into(),
+            deafen: "Ctrl+Shift+D".into(),
+            away: "Ctrl+Shift+A".into(),
+            next_server: String::new(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
@@ -9,33 +32,62 @@ pub enum Action {
     Ptt(bool),
     Mute,
     Deafen,
+    Away,
     Next,
     Quit,
 }
 type Tx = UnboundedSender<Action>;
-const MENU: [(&str, Action); 5] = [
+const MENU: [(&str, Action); 6] = [
     ("Show Caber", Action::Restore),
     ("Toggle microphone", Action::Mute),
     ("Toggle sound", Action::Deafen),
+    ("Toggle away", Action::Away),
     ("Next server", Action::Next),
     ("Quit", Action::Quit),
 ];
-fn keys(tx: Tx, ptt: &str) -> Result<GlobalHotKeyManager> {
+fn keys(tx: Tx, hotkeys: &Hotkeys) -> Result<GlobalHotKeyManager> {
     let manager = GlobalHotKeyManager::new()?;
-    let keys: [HotKey; 3] = [
-        ptt.parse()?,
-        "Ctrl+Shift+M".parse()?,
-        "Ctrl+Shift+D".parse()?,
+    let mut bindings: Vec<(HotKey, Action)> = Vec::new();
+    let specs = [
+        (&hotkeys.ptt, Action::Ptt(true)),
+        (&hotkeys.mute, Action::Mute),
+        (&hotkeys.deafen, Action::Deafen),
+        (&hotkeys.away, Action::Away),
+        (&hotkeys.next_server, Action::Next),
     ];
-    manager.register_all(&keys)?;
+    for (spec, act) in specs {
+        let trimmed = spec.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(hk) = trimmed.parse::<HotKey>() {
+            if !bindings
+                .iter()
+                .any(|(existing, _)| existing.id() == hk.id())
+            {
+                bindings.push((hk, act));
+            }
+        }
+    }
+    let list: Vec<HotKey> = bindings.iter().map(|(hk, _)| *hk).collect();
+    if !list.is_empty() {
+        manager.register_all(&list)?;
+    }
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         let down = event.state == HotKeyState::Pressed;
-        if event.id == keys[0].id() {
-            let _ = tx.send(Action::Ptt(down));
-        } else if down && event.id == keys[1].id() {
-            let _ = tx.send(Action::Mute);
-        } else if down && event.id == keys[2].id() {
-            let _ = tx.send(Action::Deafen);
+        for &(hk, act) in &bindings {
+            if event.id == hk.id() {
+                match act {
+                    Action::Ptt(_) => {
+                        let _ = tx.send(Action::Ptt(down));
+                    }
+                    other if down => {
+                        let _ = tx.send(other);
+                    }
+                    _ => {}
+                }
+                break;
+            }
         }
     }));
     Ok(manager)
@@ -73,7 +125,7 @@ impl ksni::Tray for Tray {
     }
 }
 #[cfg(target_os = "linux")]
-async fn portal(tx: &Tx, ptt: &str) -> Result<()> {
+async fn portal(tx: &Tx, hotkeys: &Hotkeys) -> Result<()> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
     let api = GlobalShortcuts::new().await?;
@@ -81,11 +133,20 @@ async fn portal(tx: &Tx, ptt: &str) -> Result<()> {
     let mut pressed = api.receive_activated().await?;
     let mut released = api.receive_deactivated().await?;
     let mut closed = session.receive_closed().await?;
-    let wanted = [
-        NewShortcut::new("cb-ptt", "Caber: push-to-talk").preferred_trigger(ptt),
-        NewShortcut::new("cb-mute", "Caber: mute microphone").preferred_trigger("CTRL+SHIFT+m"),
-        NewShortcut::new("cb-deafen", "Caber: deafen sound").preferred_trigger("CTRL+SHIFT+d"),
+    let mut wanted = vec![
+        NewShortcut::new("cb-ptt", "Caber: push-to-talk").preferred_trigger(hotkeys.ptt.as_str()),
+        NewShortcut::new("cb-mute", "Caber: mute microphone")
+            .preferred_trigger(hotkeys.mute.as_str()),
+        NewShortcut::new("cb-deafen", "Caber: deafen sound")
+            .preferred_trigger(hotkeys.deafen.as_str()),
+        NewShortcut::new("cb-away", "Caber: toggle away").preferred_trigger(hotkeys.away.as_str()),
     ];
+    if !hotkeys.next_server.trim().is_empty() {
+        wanted.push(
+            NewShortcut::new("cb-next", "Caber: next server")
+                .preferred_trigger(hotkeys.next_server.as_str()),
+        );
+    }
     let existing = api.list_shortcuts(&session).await?.response()?;
     if existing.shortcuts().is_empty() {
         api.bind_shortcuts(&session, &wanted, None)
@@ -98,7 +159,14 @@ async fn portal(tx: &Tx, ptt: &str) -> Result<()> {
             _=closed.next()=>break,
             p=pressed.next()=>{
                 let Some(p)=p else{break};
-                let action=match p.shortcut_id(){"cb-ptt"=>Action::Ptt(true),"cb-mute"=>Action::Mute,"cb-deafen"=>Action::Deafen,_=>continue};
+                let action=match p.shortcut_id(){
+                    "cb-ptt"=>Action::Ptt(true),
+                    "cb-mute"=>Action::Mute,
+                    "cb-deafen"=>Action::Deafen,
+                    "cb-away"=>Action::Away,
+                    "cb-next"=>Action::Next,
+                    _=>continue
+                };
                 tx.send(action)?;
             }
             p=released.next()=>{
@@ -111,7 +179,7 @@ async fn portal(tx: &Tx, ptt: &str) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn start(tx: Tx, ptt: String) {
+pub fn start(tx: Tx, hotkeys: Hotkeys) {
     use ksni::TrayMethods;
     let tray = Tray(tx.clone());
     let ready = tx.clone();
@@ -127,13 +195,13 @@ pub fn start(tx: Tx, ptt: String) {
     });
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         tokio::spawn(async move {
-            if let Err(e) = portal(&tx, &ptt).await {
+            if let Err(e) = portal(&tx, &hotkeys).await {
                 eprintln!("GlobalShortcuts: {e:#}");
             }
             let _ = tx.send(Action::Ptt(false));
         });
     } else if std::env::var_os("DISPLAY").is_some() {
-        std::thread::spawn(move || match keys(tx, &ptt) {
+        std::thread::spawn(move || match keys(tx, &hotkeys) {
             Ok(_manager) => loop {
                 std::thread::park();
             },
@@ -179,7 +247,7 @@ fn tray(tx: Tx) -> Result<tray_icon::TrayIcon> {
 }
 
 #[cfg(windows)]
-pub fn start(tx: Tx, ptt: String) {
+pub fn start(tx: Tx, hotkeys: Hotkeys) {
     std::thread::spawn(move || {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             DispatchMessageW, GetMessageW, MSG, TranslateMessage,
@@ -188,7 +256,7 @@ pub fn start(tx: Tx, ptt: String) {
         if tray.is_ok() {
             let _ = tx.send(Action::TrayReady);
         }
-        let keys = keys(tx.clone(), &ptt);
+        let keys = keys(tx.clone(), &hotkeys);
         if let Err(e) = &tray {
             eprintln!("Tray: {e:#}");
         }

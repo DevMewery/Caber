@@ -9,6 +9,13 @@ pub struct Paths {
 
 impl Paths {
     pub fn discover() -> io::Result<Self> {
+        if let Some(base) = std::env::var_os("CABER_DATA_DIR") {
+            let root = PathBuf::from(base);
+            return Ok(Self {
+                config: root.join("config"),
+                data: root.join("data"),
+            });
+        }
         let dirs = BaseDirs::new()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no user directories"))?;
         let name = if cfg!(windows) { "Caber" } else { "caber" };

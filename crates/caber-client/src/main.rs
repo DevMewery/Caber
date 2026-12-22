@@ -171,11 +171,12 @@ fn action(h: &mut Hub, a: Action) -> Result<bool> {
                 h.tick()?;
             }
         }
-        Action::Mute | Action::Deafen => {
-            if matches!(a, Action::Mute) {
-                status.muted = !status.muted;
-            } else {
-                status.deafened = !status.deafened;
+        Action::Mute | Action::Deafen | Action::Away => {
+            match a {
+                Action::Mute => status.muted = !status.muted,
+                Action::Deafen => status.deafened = !status.deafened,
+                Action::Away => status.away = !status.away,
+                _ => {}
             }
             h.set_status(status)?;
             println!("{status:?}");
@@ -569,7 +570,13 @@ async fn run(mut args: Args) -> Result<()> {
                         if let Some(name)=save.take(){prefs.servers.insert(name,servers[0].clone());prefs.save(&paths.config)?;}
                         if !started{
                             started=true;println!("/help — commands. PTT: {ptt}, mic Ctrl+Shift+M, sound Ctrl+Shift+D");
-                            if !args.no_desktop{desktop::start(tx.clone(),ptt.clone());}
+                            if !args.no_desktop {
+                                let hk = desktop::Hotkeys {
+                                    ptt: ptt.clone(),
+                                    ..Default::default()
+                                };
+                                desktop::start(tx.clone(), hk);
+                            }
                             let lines=lines.clone();
                             std::thread::spawn(move ||{
                                 for line in std::io::stdin().lock().lines().map_while(Result::ok){

@@ -77,6 +77,10 @@ pub(super) struct Settings {
     threshold: f32,
     denoise: bool,
     pub(super) ptt: String,
+    pub(super) mute_key: String,
+    pub(super) deafen_key: String,
+    pub(super) away_key: String,
+    pub(super) next_server_key: String,
     #[serde(skip)]
     monitor: bool,
     #[serde(skip)]
@@ -93,6 +97,10 @@ impl Default for Settings {
             threshold: capture.open_dbfs,
             denoise: capture.denoise,
             ptt: "F8".into(),
+            mute_key: "Ctrl+Shift+M".into(),
+            deafen_key: "Ctrl+Shift+D".into(),
+            away_key: "Ctrl+Shift+A".into(),
+            next_server_key: String::new(),
             monitor: false,
             devices: None,
         }
@@ -100,6 +108,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(super) fn hotkeys(&self) -> crate::desktop::Hotkeys {
+        crate::desktop::Hotkeys {
+            ptt: self.ptt.clone(),
+            mute: self.mute_key.clone(),
+            deafen: self.deafen_key.clone(),
+            away: self.away_key.clone(),
+            next_server: self.next_server_key.clone(),
+        }
+    }
     pub(super) fn overrides(&mut self, args: &crate::Args) {
         if let Some(key) = &args.ptt {
             self.ptt.clone_from(key);
@@ -203,39 +220,125 @@ impl Settings {
                     egui::Slider::new(&mut self.threshold, -80.0..=-5.0)
                         .text("VAD threshold").suffix(" dBFS").fixed_decimals(0));
                 ui.checkbox(&mut self.denoise, "RNNoise noise suppression");
-                ui.horizontal(|ui| {
-                    ui.label("Global PTT key");
-                    ui.add(egui::TextEdit::singleline(&mut self.ptt).desired_width(140.0).hint_text("F8"));
-                });
-                if cfg!(target_os="linux") && std::env::var_os("WAYLAND_DISPLAY").is_some(){
-                    ui.weak("Wayland: the shortcut is requested via the portal on first launch. Change an already bound key in your desktop settings.");
-                }else{
-                    ui.colored_label(super::DIM, "The new key will take effect after restarting the app.");
+                super::section(ui, "Global Hotkeys");
+                egui::Grid::new("hotkeys_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("Push-to-Talk (PTT)");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.ptt)
+                                .desired_width(170.0)
+                                .hint_text("F8"),
+                        );
+                        ui.end_row();
+                        ui.label("Mute / Unmute Mic");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.mute_key)
+                                .desired_width(170.0)
+                                .hint_text("Ctrl+Shift+M"),
+                        );
+                        ui.end_row();
+                        ui.label("Deafen / Undeafen");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.deafen_key)
+                                .desired_width(170.0)
+                                .hint_text("Ctrl+Shift+D"),
+                        );
+                        ui.end_row();
+                        ui.label("Toggle Away");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.away_key)
+                                .desired_width(170.0)
+                                .hint_text("Ctrl+Shift+A"),
+                        );
+                        ui.end_row();
+                        ui.label("Next Server Tab");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.next_server_key)
+                                .desired_width(170.0)
+                                .hint_text("Optional, e.g. Ctrl+Alt+N"),
+                        );
+                        ui.end_row();
+                    });
+                if ui.button("Reset Hotkeys to Defaults").clicked() {
+                    let def = crate::desktop::Hotkeys::default();
+                    self.ptt = def.ptt;
+                    self.mute_key = def.mute;
+                    self.deafen_key = def.deafen;
+                    self.away_key = def.away;
+                    self.next_server_key = def.next_server;
+                }
+                if cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                    ui.weak("Wayland: shortcuts are requested via GlobalShortcuts portal on first launch. Edit existing bindings in your desktop settings.");
+                } else {
+                    ui.colored_label(
+                        super::DIM,
+                        "Leave a field empty to disable. New global hotkeys take effect after restarting Caber.",
+                    );
                 }
                 super::section(ui, "Microphone Test");
                 if let Some((db, errors, dropped)) = metrics {
-                    ui.add(egui::ProgressBar::new(((db + 80.0) / 80.0).clamp(0.0, 1.0))
-                        .text(format!("{db:.1} dBFS")));
+                    ui.add(
+                        egui::ProgressBar::new(((db + 80.0) / 80.0).clamp(0.0, 1.0))
+                            .text(format!("{db:.1} dBFS")),
+                    );
                     ui.weak(format!("Errors: {errors}   Dropped: {dropped}"));
                     ctx.request_repaint_after(std::time::Duration::from_millis(80));
                 } else {
                     ui.weak("No signal level data");
                 }
-                ui.checkbox(&mut self.monitor, "Hear yourself instead of transmitting to server");
-                ui.colored_label(super::DIM, "Put on headphones and click Apply to test. Monitor mode is not saved.");
+                ui.checkbox(
+                    &mut self.monitor,
+                    "Hear yourself instead of transmitting to server",
+                );
+                ui.colored_label(
+                    super::DIM,
+                    "Put on headphones and click Apply to test. Monitor mode is not saved.",
+                );
                 ui.separator();
-                let key = self.ptt.trim().parse::<HotKey>();
-                let error = match key {
-                    Err(_) => Some("Enter a key, e.g. F8 or Ctrl+F8.".to_owned()),
-                    Ok(key) if ["Ctrl+Shift+M", "Ctrl+Shift+D"].iter()
-                        .any(|s| s.parse::<HotKey>().ok() == Some(key)) =>
-                        Some("This shortcut is already used for audio controls.".to_owned()),
-                    Ok(_) => self.options().err().map(|e| e.to_string()),
-                };
+                let mut seen: Vec<(HotKey, &str)> = Vec::new();
+                let mut error: Option<String> = None;
+                for (label, raw) in [
+                    ("Push-to-Talk", self.ptt.as_str()),
+                    ("Mute Mic", self.mute_key.as_str()),
+                    ("Deafen", self.deafen_key.as_str()),
+                    ("Away", self.away_key.as_str()),
+                    ("Next Server", self.next_server_key.as_str()),
+                ] {
+                    let t = raw.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    match t.parse::<HotKey>() {
+                        Err(_) => {
+                            error = Some(format!(
+                                "Invalid hotkey for {label}: \"{t}\" (e.g. F8, Ctrl+Shift+M)."
+                            ));
+                            break;
+                        }
+                        Ok(hk) => {
+                            if let Some((_, other)) = seen.iter().find(|(k, _)| k.id() == hk.id()) {
+                                error = Some(format!(
+                                    "Duplicate hotkey \"{t}\" used by both {other} and {label}."
+                                ));
+                                break;
+                            }
+                            seen.push((hk, label));
+                        }
+                    }
+                }
+                if error.is_none() {
+                    error = self.options().err().map(|e| e.to_string());
+                }
                 if let Some(error) = error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 } else if super::primary(ui, "Apply") {
                     self.ptt = self.ptt.trim().to_owned();
+                    self.mute_key = self.mute_key.trim().to_owned();
+                    self.deafen_key = self.deafen_key.trim().to_owned();
+                    self.away_key = self.away_key.trim().to_owned();
+                    self.next_server_key = self.next_server_key.trim().to_owned();
                     apply = true;
                 }
             });

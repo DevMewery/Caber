@@ -206,7 +206,7 @@ impl App {
         let bridge = Bridge::new(
             ctx.clone(),
             id,
-            (!args.no_desktop).then(|| settings.ptt.clone()),
+            (!args.no_desktop).then(|| settings.hotkeys()),
             prefs.volume.clone(),
         );
         let mods = ModManager::load(&paths.config, &prefs.disabled_mods);
@@ -780,6 +780,21 @@ impl App {
                 }
                 ui.separator();
                 let st = live.status;
+                let mute_hint = if self.settings.mute_key.is_empty() {
+                    "Microphone".to_owned()
+                } else {
+                    format!("Microphone · {}", self.settings.mute_key)
+                };
+                let deafen_hint = if self.settings.deafen_key.is_empty() {
+                    "Sound".to_owned()
+                } else {
+                    format!("Sound · {}", self.settings.deafen_key)
+                };
+                let away_hint = if self.settings.away_key.is_empty() {
+                    "Away".to_owned()
+                } else {
+                    format!("Away · {}", self.settings.away_key)
+                };
                 for (glyph, hint, off, cmd) in [
                     (
                         if st.muted {
@@ -787,7 +802,7 @@ impl App {
                         } else {
                             icon::MICROPHONE
                         },
-                        "Microphone · Ctrl+Shift+M",
+                        mute_hint.as_str(),
                         st.muted,
                         Cmd::Action(Action::Mute),
                     ),
@@ -797,11 +812,11 @@ impl App {
                         } else {
                             icon::HEADPHONES
                         },
-                        "Sound · Ctrl+Shift+D",
+                        deafen_hint.as_str(),
                         st.deafened,
                         Cmd::Action(Action::Deafen),
                     ),
-                    (icon::MOON, "Away", st.away, Cmd::Away),
+                    (icon::MOON, away_hint.as_str(), st.away, Cmd::Away),
                 ] {
                     if tool(ui, glyph, hint, if off { RED } else { Color::WHITE }).clicked() {
                         self.send(cmd);

@@ -4,12 +4,30 @@ edition.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+default = ["desktop"]
+desktop = [
+    "dep:caber-ui",
+    "dep:eframe",
+    "dep:egui-phosphor",
+    "dep:rfd",
+    "dep:image",
+    "dep:clap",
+    "dep:rpassword",
+    "dep:global-hotkey",
+]
+
+[[bin]]
+name = "caber-client"
+path = "src/main.rs"
+required-features = ["desktop"]
+
 [dependencies]
-caber-ui = { path = "../caber-ui" }
-eframe = { version = "0.31.1", default-features = false, features = ["default_fonts","glow","x11","wayland"] }
-egui-phosphor = "0.9"
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal","tokio"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+caber-ui = { path = "../caber-ui", optional = true }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts","glow","x11","wayland"], optional = true }
+egui-phosphor = { version = "0.9", optional = true }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal","tokio"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 caber-proto.workspace = true
 caber-transport = { path = "../caber-transport" }
 caber-audio = { path = "../caber-audio" }
@@ -19,9 +37,9 @@ tokio = { version = "1", features = ["rt-multi-thread","sync","time","net","fs",
 anyhow = "1"
 blake3.workspace = true
 tempfile = "3"
-clap = { version = "4", features = ["derive"] }
-rpassword = "7"
-global-hotkey = "0.7"
+clap = { version = "4", features = ["derive"], optional = true }
+rpassword = { version = "7", optional = true }
+global-hotkey = { version = "0.7", optional = true }
 serde.workspace = true
 toml = "0.8"
 futures-util = "0.3"
