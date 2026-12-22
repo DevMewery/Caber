@@ -6,6 +6,7 @@ pub(super) struct Link<'a> {
     pub view: &'a View,
     pub live: &'a Live,
     pub tx: &'a mpsc::UnboundedSender<Cmd>,
+    pub mods: &'a caber_client::mods::ModManager,
 }
 impl Link<'_> {
     fn send(&self, p: C) {
@@ -747,8 +748,25 @@ impl Tab {
             if (tool(ui, icon::PAPER_PLANE_RIGHT, "Send · Enter", MINT).clicked() || go)
                 && !draft.trim().is_empty()
             {
-                if draft.len() <= 8192 {
-                    l.send(C::Message(chat, std::mem::take(draft)));
+                let raw = std::mem::take(draft);
+                let mod_ctx = caber_client::mods::ModContext {
+                    nick: s.me().map_or("", |m| m.nick.as_str()),
+                    channel: s.room().map_or("", |r| r.name.as_str()),
+                    server: &s.name,
+                    args: "",
+                };
+                if let Some(act) = l.mods.run_command(&raw, &mod_ctx) {
+                    match act {
+                        caber_client::mods::ModAction::Chat(msg) => {
+                            if msg.len() <= 8192 {
+                                l.send(C::Message(chat, msg));
+                            }
+                        }
+                        caber_client::mods::ModAction::Log(msg) => self.log(msg),
+                        caber_client::mods::ModAction::Rename(nick) => l.send(C::Rename(nick)),
+                    }
+                } else if raw.len() <= 8192 {
+                    l.send(C::Message(chat, raw));
                 } else {
                     self.log("Message exceeds 8192 bytes".into());
                 }

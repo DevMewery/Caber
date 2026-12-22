@@ -7,7 +7,12 @@ mod tab;
 use super::*;
 use admin::Admin;
 use bridge::{Bridge, Cmd, Live, Notice, View};
-use caber_client::{files::Transfers, session::State};
+use caber_client::{
+    files::Transfers,
+    i18n::I18n,
+    mods::{ModAction, ModContext, ModManager, ThemePalette},
+    session::State,
+};
 use caber_proto::identity::Identity;
 use eframe::egui::{self, Color32 as Color, RichText as Text, Ui, ViewportCommand as Window};
 use egui_phosphor::regular as icon;
@@ -21,7 +26,6 @@ use std::{
 use tab::Tab;
 
 const BG: Color = Color::from_rgb(10, 16, 24);
-const PANEL: Color = Color::from_rgb(16, 25, 36);
 const ACCENT: Color = Color::from_rgb(56, 142, 224);
 const MINT: Color = Color::from_rgb(152, 219, 190);
 const GREEN: Color = Color::from_rgb(122, 214, 174);
@@ -29,27 +33,35 @@ const RED: Color = Color::from_rgb(244, 118, 130);
 const DIM: Color = Color::from_rgb(142, 166, 182);
 const INK: Color = Color::from_rgb(220, 234, 238);
 
+fn rgb(c: [u8; 3]) -> Color {
+    Color::from_rgb(c[0], c[1], c[2])
+}
+
+fn apply_theme(ctx: &egui::Context, p: &ThemePalette) {
+    ctx.set_theme(egui::Theme::Dark);
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = rgb(p.panel);
+    v.window_fill = rgb(p.panel);
+    v.extreme_bg_color = rgb(p.bg);
+    v.faint_bg_color = rgb(p.faint_bg);
+    v.selection.bg_fill = rgb(p.selection);
+    v.selection.stroke = egui::Stroke::new(1_f32, Color::WHITE);
+    v.hyperlink_color = rgb(p.mint);
+    v.widgets.noninteractive.bg_stroke.color = rgb(p.border);
+    v.widgets.noninteractive.fg_stroke.color = rgb(p.ink);
+    v.widgets.inactive.fg_stroke.color = rgb(p.ink);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1_f32, rgb(p.mint));
+    v.widgets.inactive.weak_bg_fill = rgb(p.btn_inactive);
+    v.widgets.hovered.weak_bg_fill = rgb(p.btn_hovered);
+    v.widgets.active.weak_bg_fill = rgb(p.btn_active);
+    ctx.set_visuals(v);
+}
+
 fn theme(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
-    ctx.set_theme(egui::Theme::Dark);
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = PANEL;
-    v.window_fill = PANEL;
-    v.extreme_bg_color = BG;
-    v.faint_bg_color = Color::from_rgb(22, 34, 48);
-    v.selection.bg_fill = Color::from_rgb(30, 68, 92);
-    v.selection.stroke = egui::Stroke::new(1_f32, Color::WHITE);
-    v.hyperlink_color = MINT;
-    v.widgets.noninteractive.bg_stroke.color = Color::from_rgb(36, 56, 72);
-    v.widgets.noninteractive.fg_stroke.color = INK;
-    v.widgets.inactive.fg_stroke.color = INK;
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1_f32, MINT);
-    v.widgets.inactive.weak_bg_fill = Color::from_rgb(27, 42, 58);
-    v.widgets.hovered.weak_bg_fill = Color::from_rgb(37, 61, 80);
-    v.widgets.active.weak_bg_fill = Color::from_rgb(44, 78, 96);
-    ctx.set_visuals(v);
+    apply_theme(ctx, &ThemePalette::default());
     ctx.style_mut(|s| {
         s.spacing.window_margin = egui::Margin::same(12);
         s.spacing.item_spacing = egui::vec2(8., 4.);
@@ -152,6 +164,9 @@ struct App {
     identity: PathBuf,
     uid: Uid,
     prefs: Preferences,
+    i18n: I18n,
+    mods: ModManager,
+    mods_open: bool,
     settings: Settings,
     configure: bool,
     identities: bool,
@@ -189,17 +204,34 @@ impl App {
             format!("Hold PTT · {}", settings.ptt)
         };
         let bridge = Bridge::new(
-            ctx,
+            ctx.clone(),
             id,
             (!args.no_desktop).then(|| settings.ptt.clone()),
             prefs.volume.clone(),
         );
+        let mods = ModManager::load(&paths.config, &prefs.disabled_mods);
+        let mut i18n = I18n::new(if prefs.language.is_empty() {
+            "en"
+        } else {
+            &prefs.language
+        });
+        i18n.load_dir(&paths.config.join("locales"));
+        for loc in mods.locales() {
+            i18n.register(loc.code.clone(), loc.name.clone(), loc.strings.clone());
+        }
+        if !prefs.language.is_empty() {
+            i18n.set_language(&prefs.language);
+        }
+        apply_theme(&ctx, &mods.active_theme());
         let mut app = Self {
             bridge,
             dir: paths.config,
             identity,
             uid,
             prefs,
+            i18n,
+            mods,
+            mods_open: false,
             settings,
             configure: false,
             identities: false,
@@ -231,7 +263,7 @@ impl App {
                     .clone();
                 login.bookmark = name.into();
             } else {
-                let is_ts = args.ts3 || caber_client::ts3::has_ts_scheme(&address);
+                let is_ts = args.ts3 || caber_client::ts3::looks_like_ts_address(&address);
                 login.server.address = address;
                 login.server.fingerprint = if is_ts { String::new() } else { pin.clone() };
                 login.server.protocol = if is_ts {
@@ -319,6 +351,17 @@ impl App {
                     if let Some(e) = self.tabs.get_mut(&id) {
                         e.login.password.clear();
                         e.tab = Tab::default();
+                        let mod_ctx = ModContext {
+                            nick: &e.login.server.nick,
+                            channel: "",
+                            server: &e.login.server.address,
+                            args: "",
+                        };
+                        for act in self.mods.match_hooks("connect", "", &mod_ctx) {
+                            if let ModAction::Log(msg) = act {
+                                e.tab.log(msg);
+                            }
+                        }
                         if !e.login.bookmark.trim().is_empty() {
                             self.prefs
                                 .servers
@@ -399,7 +442,7 @@ impl App {
                 );
                 if address.changed() {
                     l.server.fingerprint.clear();
-                    if caber_client::ts3::has_ts_scheme(&l.server.address) {
+                    if caber_client::ts3::looks_like_ts_address(&l.server.address) {
                         l.server.protocol = caber_client::profile::Protocol::TeamSpeak;
                     }
                 }
@@ -516,6 +559,122 @@ impl App {
             });
         self.identities = open;
     }
+    fn reload_mods(&mut self, ctx: &egui::Context) {
+        self.mods = ModManager::load(&self.dir, &self.prefs.disabled_mods);
+        let lang = if self.prefs.language.is_empty() {
+            "en".to_owned()
+        } else {
+            self.prefs.language.clone()
+        };
+        let mut i18n = I18n::new(&lang);
+        i18n.load_dir(&self.dir.join("locales"));
+        for loc in self.mods.locales() {
+            i18n.register(loc.code.clone(), loc.name.clone(), loc.strings.clone());
+        }
+        i18n.set_language(&lang);
+        self.i18n = i18n;
+        apply_theme(ctx, &self.mods.active_theme());
+    }
+    fn mods_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.mods_open;
+        if !open {
+            return;
+        }
+        let mut changed = false;
+        let mut reload = false;
+        let title = self.i18n.t("Mods & Themes").to_owned();
+        egui::Window::new(title)
+            .open(&mut open)
+            .default_width(500.)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                ui.colored_label(DIM, self.mods.dir.display().to_string());
+                ui.horizontal(|ui| {
+                    if ui.button(self.i18n.t("Reload Mods")).clicked() {
+                        reload = true;
+                    }
+                    if ui.button(self.i18n.t("Create Sample Mod")).clicked() {
+                        match self.mods.create_sample_mod() {
+                            Ok(_) => reload = true,
+                            Err(e) => self.error = e.to_string(),
+                        }
+                    }
+                    if ui.button(self.i18n.t("Open Mods Folder")).clicked() {
+                        #[cfg(target_os = "linux")]
+                        let _ = std::process::Command::new("xdg-open")
+                            .arg(&self.mods.dir)
+                            .spawn();
+                        #[cfg(windows)]
+                        let _ = std::process::Command::new("explorer")
+                            .arg(&self.mods.dir)
+                            .spawn();
+                    }
+                });
+                ui.separator();
+                if !self.mods.errors.is_empty() {
+                    for err in &self.mods.errors {
+                        ui.colored_label(RED, err);
+                    }
+                    ui.separator();
+                }
+                if self.mods.mods.is_empty() {
+                    ui.label(self.i18n.t("No mods installed yet."));
+                    ui.colored_label(
+                        DIM,
+                        self.i18n
+                            .t("Place mod folders with mod.toml in the mods directory."),
+                    );
+                }
+                for m in &mut self.mods.mods {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .checkbox(&mut m.enabled, Text::new(&m.manifest.name).strong())
+                                .changed()
+                            {
+                                if m.enabled {
+                                    self.prefs.disabled_mods.remove(&m.manifest.id);
+                                } else {
+                                    self.prefs.disabled_mods.insert(m.manifest.id.clone());
+                                }
+                                changed = true;
+                            }
+                            ui.colored_label(DIM, format!("v{}", m.manifest.version));
+                            if !m.manifest.author.is_empty() {
+                                ui.colored_label(DIM, format!("by {}", m.manifest.author));
+                            }
+                        });
+                        if !m.manifest.description.is_empty() {
+                            ui.label(&m.manifest.description);
+                        }
+                        let mut tags = Vec::new();
+                        if m.manifest.theme.is_some() {
+                            tags.push("Theme");
+                        }
+                        if m.manifest.locale.is_some() {
+                            tags.push("Locale");
+                        }
+                        if !m.manifest.commands.is_empty() {
+                            tags.push("Commands");
+                        }
+                        if !m.manifest.hooks.is_empty() {
+                            tags.push("Hooks");
+                        }
+                        if !tags.is_empty() {
+                            ui.colored_label(MINT, tags.join(" · "));
+                        }
+                    });
+                }
+            });
+        self.mods_open = open;
+        if changed {
+            self.save();
+            reload = true;
+        }
+        if reload {
+            self.reload_mods(ctx);
+        }
+    }
 }
 
 impl App {
@@ -530,18 +689,21 @@ impl App {
                         .size(16.),
                 );
                 ui.separator();
-                ui.menu_button("Connections", |ui| {
-                    if menu(ui, "Connect…    Ctrl+K") {
+                let lbl_conn = self.i18n.t("Connections").to_owned();
+                let lbl_bm = self.i18n.t("Bookmarks").to_owned();
+                let lbl_set = self.i18n.t("Settings").to_owned();
+                ui.menu_button(lbl_conn, |ui| {
+                    if menu(ui, self.i18n.t("Connect…  Ctrl+K")) {
                         self.login = Some(Login::default());
                     }
-                    if id != 0 && menu(ui, "Disconnect") {
+                    if id != 0 && menu(ui, self.i18n.t("Disconnect")) {
                         self.close(id);
                     }
-                    if menu(ui, "Quit") {
+                    if menu(ui, self.i18n.t("Quit")) {
                         ctx.send_viewport_cmd(Window::Close);
                     }
                 });
-                ui.menu_button("Bookmarks", |ui| {
+                ui.menu_button(lbl_bm, |ui| {
                     if let Some(e) = self.tabs.get(&id) {
                         if live.views.contains_key(&id) && menu(ui, "Save current server") {
                             self.prefs
@@ -551,7 +713,7 @@ impl App {
                         }
                     }
                     if self.prefs.servers.is_empty() {
-                        ui.weak("No saved servers");
+                        ui.weak(self.i18n.t("No saved bookmarks yet."));
                     }
                     for name in self.prefs.servers.keys().cloned().collect::<Vec<_>>() {
                         ui.horizontal(|ui| {
@@ -565,17 +727,39 @@ impl App {
                         });
                     }
                 });
-                ui.menu_button("Settings", |ui| {
-                    if menu(ui, "Audio & Hotkeys…") {
+                let mut picked_lang: Option<String> = None;
+                let langs = self.i18n.available();
+                let cur_lang = self.i18n.current.clone();
+                ui.menu_button(lbl_set, |ui| {
+                    if menu(ui, self.i18n.t("Audio & Keys…")) {
                         self.configure = true;
                     }
-                    if menu(ui, "Identity…") {
+                    if menu(ui, self.i18n.t("Identity…")) {
                         self.identities = true;
                     }
+                    if menu(ui, self.i18n.t("Mods & Themes…")) {
+                        self.mods_open = true;
+                    }
+                    ui.menu_button(
+                        format!("{} ({})", self.i18n.t("Language"), self.i18n.current_name()),
+                        |ui| {
+                            for (code, name) in &langs {
+                                if ui.selectable_label(*code == cur_lang, name).clicked() {
+                                    picked_lang = Some(code.clone());
+                                    ui.close_menu();
+                                }
+                            }
+                        },
+                    );
                     if live.metrics.is_some() && menu(ui, "Disable audio devices") {
                         self.send(Cmd::Configure(None));
                     }
                 });
+                if let Some(lang) = picked_lang {
+                    self.prefs.language = lang.clone();
+                    self.i18n.set_language(&lang);
+                    self.save();
+                }
                 if let (Some(e), Some(v)) = (self.tabs.get_mut(&id), live.views.get(&id)) {
                     e.tab.menus(ui, &v.state, &mut |p| {
                         let _ = self.bridge.tx.send(Cmd::Packet(id, v.generation, p));
@@ -585,7 +769,7 @@ impl App {
             ui.separator();
             ui.horizontal(|ui| {
                 if ui
-                    .button(format!("{}  Connect", icon::PLUG))
+                    .button(format!("{}  {}", icon::PLUG, self.i18n.t("Connect")))
                     .on_hover_text("Ctrl+K")
                     .clicked()
                 {
@@ -829,7 +1013,10 @@ impl App {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if let Some(stats) = live.stats.get(&id) {
-                    ui.colored_label(GREEN, format!("{} Connected", icon::RECORD));
+                    ui.colored_label(
+                        GREEN,
+                        format!("{} {}", icon::RECORD, self.i18n.t("Connected")),
+                    );
                     ui.separator();
                     ui.label(format!(
                         "{} ms   ·   Loss {}/{}   ·   In {} KB   Out {} KB",
@@ -841,15 +1028,15 @@ impl App {
                     ));
                     ctx.request_repaint_after(Duration::from_secs(2));
                 } else {
-                    ui.colored_label(DIM, "Disconnected");
+                    ui.colored_label(DIM, self.i18n.t("Disconnected"));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.colored_label(
                         DIM,
                         if live.metrics.is_none() {
-                            "No audio"
+                            self.i18n.t("No audio")
                         } else if live.status.muted || live.status.away || live.status.deafened {
-                            "Mic muted"
+                            self.i18n.t("Mic muted")
                         } else {
                             "Audio active"
                         },
@@ -878,6 +1065,7 @@ impl App {
                 view,
                 live: &live,
                 tx: &self.bridge.tx,
+                mods: &self.mods,
             };
             if let Some((uid, percent)) = entry.tab.show(ctx, &link, &self.prefs) {
                 self.prefs.volume.insert(uid.to_string(), percent);
@@ -889,6 +1077,7 @@ impl App {
         }
         self.connection(ctx);
         self.identities(ctx);
+        self.mods_window(ctx);
         if self.settings.show(ctx, &mut self.configure, live.metrics) {
             self.send(Cmd::Configure(Some(self.settings.clone())));
             let result = (|| -> Result<()> {

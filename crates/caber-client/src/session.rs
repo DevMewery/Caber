@@ -348,7 +348,8 @@ impl Session {
         identity: &Identity,
         password: Option<String>,
     ) -> Result<Self> {
-        let use_ts = server.protocol == Protocol::TeamSpeak || ts3::has_ts_scheme(&server.address);
+        let use_ts =
+            server.protocol == Protocol::TeamSpeak || ts3::looks_like_ts_address(&server.address);
         if use_ts {
             return timeout(Duration::from_secs(60), async {
                 let (backend, mut state) = TeamSpeakBackend::connect(server, password).await?;

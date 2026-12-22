@@ -1,7 +1,12 @@
 use anyhow::{Context, Result, ensure};
 use caber_proto::{identity::Identity, paths::Paths};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io::Write, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    path::Path,
+};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -27,6 +32,10 @@ pub struct Preferences {
     pub servers: BTreeMap<String, Bookmark>,
     #[serde(default)]
     pub volume: BTreeMap<String, u16>,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub disabled_mods: BTreeSet<String>,
 }
 
 impl Preferences {

@@ -57,8 +57,70 @@ fn strip_ts_scheme(input: &str) -> &str {
 }
 
 pub fn has_ts_scheme(input: &str) -> bool {
-    let s = input.trim();
+    let s = input.trim().to_ascii_lowercase();
     s.starts_with("ts3://") || s.starts_with("ts3server://")
+}
+
+pub fn looks_like_ts_address(input: &str) -> bool {
+    let s = input.trim().to_ascii_lowercase();
+    if s.starts_with("ts3://") || s.starts_with("ts3server://") {
+        return true;
+    }
+    let host = s.split(':').next().unwrap_or("");
+    host.starts_with("ts3.")
+        || host.contains(".ts3.")
+        || host.ends_with(".ts3")
+        || host.starts_with("teamspeak.")
+        || host.contains(".teamspeak.")
+}
+
+async fn resolve_ts_candidates(raw_addr: &str) -> Vec<std::net::SocketAddr> {
+    let mut addrs = Vec::new();
+    // 1. Explicit IP:port
+    if let Ok(sa) = raw_addr.parse::<std::net::SocketAddr>() {
+        addrs.push(sa);
+        return addrs;
+    }
+    // 2. Explicit host:port (skip SRV/TSDNS)
+    if let Some((host, port_str)) = raw_addr.rsplit_once(':') {
+        if !host.is_empty() && !host.contains(']') && port_str.parse::<u16>().is_ok() {
+            if let Ok(Ok(found)) =
+                timeout(Duration::from_secs(4), tokio::net::lookup_host(raw_addr)).await
+            {
+                addrs.extend(found.take(4));
+            }
+            return addrs;
+        }
+    }
+    // 3. TeamSpeak SRV / TSDNS resolver with a strict per-step timeout so a
+    // firewalled TSDNS server on TCP/41144 never blocks for 60+ seconds.
+    let stream = tsclientlib::resolver::resolve(raw_addr.to_owned());
+    futures_util::pin_mut!(stream);
+    for _ in 0..4 {
+        match timeout(Duration::from_secs(4), stream.next()).await {
+            Ok(Some(Ok(sa))) => {
+                if !addrs.contains(&sa) {
+                    addrs.push(sa);
+                }
+            }
+            Ok(Some(Err(_))) => continue,
+            Ok(None) | Err(_) => break,
+        }
+    }
+    // 4. Fallback to direct A/AAAA on default TS3 port 9987.
+    if addrs.is_empty() {
+        let fallback = format!("{raw_addr}:9987");
+        if let Ok(Ok(found)) =
+            timeout(Duration::from_secs(4), tokio::net::lookup_host(&fallback)).await
+        {
+            for sa in found.take(4) {
+                if !addrs.contains(&sa) {
+                    addrs.push(sa);
+                }
+            }
+        }
+    }
+    addrs
 }
 
 fn load_or_create_ts_identity() -> (TsIdentity, Option<PathBuf>) {
@@ -304,7 +366,13 @@ impl TeamSpeakBackend {
         } else {
             Version::Linux_3_X_X
         };
-        let mut opts = Connection::build(raw_addr.to_owned())
+        let candidates = resolve_ts_candidates(raw_addr).await;
+        let target: tsclientlib::ServerAddress = if let Some(&first) = candidates.first() {
+            first.into()
+        } else {
+            raw_addr.to_owned().into()
+        };
+        let mut opts = Connection::build(target)
             .name(server.nick.clone())
             .identity(ts_id)
             .version(version);
@@ -315,14 +383,22 @@ impl TeamSpeakBackend {
 
         let mut initial_queue = VecDeque::new();
         loop {
-            let item = con
-                .events()
-                .next()
+            let item = timeout(Duration::from_secs(15), con.events().next())
                 .await
+                .map_err(|_| {
+                    anyhow!(
+                        "TeamSpeak connection to {} timed out (check address/port or TSDNS)",
+                        raw_addr
+                    )
+                })?
                 .context("TeamSpeak connection closed during handshake")?;
             match item {
                 Ok(StreamItem::BookEvents(_)) => break,
-                Ok(StreamItem::IdentityLevelIncreasing(_)) => {}
+                Ok(StreamItem::IdentityLevelIncreasing(lvl)) => {
+                    initial_queue.push_back(Event::Packet(S::Log(format!(
+                        "Increasing TeamSpeak identity security level to {lvl}…"
+                    ))));
+                }
                 Ok(StreamItem::IdentityLevelIncreased) => {
                     if let (Some(path), Some(id)) =
                         (&identity_path, con.get_options().get_identity())

@@ -477,7 +477,7 @@ async fn run(mut args: Args) -> Result<()> {
         let mut server = if let Some(name) = address.strip_prefix('@') {
             prefs.servers.get(name).context("Unknown bookmark")?.clone()
         } else {
-            let is_ts = args.ts3 || caber_client::ts3::has_ts_scheme(&address);
+            let is_ts = args.ts3 || caber_client::ts3::looks_like_ts_address(&address);
             Bookmark {
                 address,
                 nick: "User".into(),
