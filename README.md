@@ -46,7 +46,7 @@
 графики — `vps-linux-x64` с консольным менеджером или `server-linux-x64`
 только с сервером. [Состав архивов и проверка SHA-256](#архивы).
 
-Готовые сборки доступны в разделе **Artifacts** успешного [запуска GitHub Actions](https://github.com/DevMewery/Caber/actions/workflows/ci.yml). Для скачивания войдите в GitHub.
+Готовые сборки для Windows, Linux и VPS доступны в разделе [**Releases**](https://github.com/DevMewery/Caber/releases/latest) (а также в **Artifacts** успешных запусков [GitHub Actions](https://github.com/DevMewery/Caber/actions/workflows/ci.yml)).
 
 ## Первый разговор
 
