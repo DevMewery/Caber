@@ -15,3 +15,4 @@ cert.der
 .env.*
 client.toml
 audio.toml
+*.keystore

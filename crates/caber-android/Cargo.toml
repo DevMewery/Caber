@@ -25,6 +25,10 @@ package = "dev.mewery.caber"
 build_targets = ["aarch64-linux-android"]
 apk_name = "Caber"
 
+[package.metadata.android.signing.release]
+path = "caber-release.keystore"
+keystore_password = "caber-android-release"
+
 [package.metadata.android.sdk]
 min_sdk_version = 26
 target_sdk_version = 34

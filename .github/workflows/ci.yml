@@ -126,6 +126,10 @@ jobs:
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$ANDROID_NDK_LATEST_HOME}"
           export PATH="$ANDROID_SDK_ROOT/build-tools/$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -n 1):$PATH"
+          keytool -genkeypair -v -keystore crates/caber-android/caber-release.keystore \
+            -alias caber -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass caber-android-release -keypass caber-android-release \
+            -dname "CN=Caber, OU=Caber, O=DevMewery, L=Internet, S=Net, C=US"
           cargo apk build --release -p caber-android --lib
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
           mkdir -p dist
