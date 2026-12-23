@@ -16,3 +16,6 @@ cert.der
 client.toml
 audio.toml
 *.keystore
+*.p12
+*.jks
+ts3.identity

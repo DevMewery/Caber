@@ -18,16 +18,13 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
+jni = "0.21"
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "android-native-activity"] }
 
 [package.metadata.android]
 package = "dev.mewery.caber"
 build_targets = ["aarch64-linux-android"]
 apk_name = "Caber"
-
-[package.metadata.android.signing.release]
-path = "caber-release.keystore"
-keystore_password = "caber-android-release"
 
 [package.metadata.android.sdk]
 min_sdk_version = 26

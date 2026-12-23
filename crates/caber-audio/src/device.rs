@@ -1,4 +1,4 @@
-//! Native-rate CPAL duplex I/O. Only the worker side of each ring leaves this module.
+//! Native-rate CPAL I/O. Only the worker side of each ring leaves this module.
 
 use std::sync::{
     Arc,
@@ -27,7 +27,7 @@ pub enum DeviceError {
     HostMismatch,
     #[error("audio enumeration failed: {0}")]
     Enumeration(#[from] Error),
-    #[error("could not start duplex audio: {0}")]
+    #[error("could not start audio: {0}")]
     Open(String),
 }
 
@@ -94,9 +94,9 @@ pub struct Devices {
     pub streams: Streams,
 }
 
-/// Keep alive for the entire call. Dropping this stops both streams.
+/// Keep alive for the entire call. Dropping this stops all open streams.
 pub struct Streams {
-    _input: Stream,
+    _input: Option<Stream>,
     _output: Stream,
     pub host: HostId,
     pub stats: Arc<StreamStats>,
@@ -139,9 +139,21 @@ fn candidates(options: &DeviceOptions) -> Result<Vec<HostId>, DeviceError> {
 /// CPAL 0.18.2 uses shared-mode WASAPI. Retry the entire pair on the
 /// next Linux backend if discovery, configuration, build or play fails.
 pub fn open(options: &DeviceOptions) -> Result<Devices, DeviceError> {
+    open_devices(options, true)
+}
+
+pub(crate) fn open_playback(options: &DeviceOptions) -> Result<Devices, DeviceError> {
+    let output_only = DeviceOptions {
+        input_id: None,
+        ..options.clone()
+    };
+    open_devices(&output_only, false)
+}
+
+fn open_devices(options: &DeviceOptions, capture: bool) -> Result<Devices, DeviceError> {
     let mut failures = Vec::new();
     for host in candidates(options)? {
-        match open_pair(host, options) {
+        match open_on_host(host, options, capture) {
             Ok(devices) => return Ok(devices),
             Err(error) => failures.push(format!("{}: {error}", host.name())),
         }
@@ -149,13 +161,8 @@ pub fn open(options: &DeviceOptions) -> Result<Devices, DeviceError> {
     Err(DeviceError::Open(failures.join("; ")))
 }
 
-fn open_pair(id: HostId, options: &DeviceOptions) -> Result<Devices, String> {
+fn open_on_host(id: HostId, options: &DeviceOptions, capture: bool) -> Result<Devices, String> {
     let host = cpal::host_from_id(id).map_err(|e| e.to_string())?;
-    let input = match &options.input_id {
-        Some(id) => host.device_by_id(id).filter(DeviceTrait::supports_input),
-        None => host.default_input_device(),
-    }
-    .ok_or_else(|| format!("input unavailable: {:?}", options.input_id))?;
     let output = match &options.output_id {
         Some(id) => host.device_by_id(id).filter(DeviceTrait::supports_output),
         None => host.default_output_device(),
@@ -163,12 +170,23 @@ fn open_pair(id: HostId, options: &DeviceOptions) -> Result<Devices, String> {
     .ok_or_else(|| format!("output unavailable: {:?}", options.output_id))?;
 
     let stats = Arc::new(StreamStats::default());
-    let ((input_stream, input), input_rate) = negotiate(
-        input.default_input_config().ok(),
-        || input.supported_input_configs().map(Iterator::collect),
-        |config, format| pcm!(format, start_input, &input, config, &stats),
-    )
-    .map_err(|e| format!("input: {e}"))?;
+    let (input_stream, input, input_rate) = if capture {
+        let input = match &options.input_id {
+            Some(id) => host.device_by_id(id).filter(DeviceTrait::supports_input),
+            None => host.default_input_device(),
+        }
+        .ok_or_else(|| format!("input unavailable: {:?}", options.input_id))?;
+        let ((stream, rx), rate) = negotiate(
+            input.default_input_config().ok(),
+            || input.supported_input_configs().map(Iterator::collect),
+            |config, format| pcm!(format, start_input, &input, config, &stats),
+        )
+        .map_err(|e| format!("input: {e}"))?;
+        (Some(stream), rx, rate)
+    } else {
+        // A disconnected input stays empty even if controls later enable transmit.
+        (None, RingBuffer::new(1).1, crate::SAMPLE_RATE)
+    };
     let ((output_stream, output), output_rate) = negotiate(
         output.default_output_config().ok(),
         || output.supported_output_configs().map(Iterator::collect),

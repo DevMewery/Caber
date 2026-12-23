@@ -27,6 +27,9 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
+#[cfg(target_os = "android")]
+mod platform;
+
 fn rgb(c: [u8; 3]) -> Color {
     Color::from_rgb(c[0], c[1], c[2])
 }
@@ -65,6 +68,7 @@ fn apply_mobile_theme(ctx: &egui::Context, p: &ThemePalette) {
 }
 
 enum Cmd {
+    Lifecycle(i32),
     Connect(Bookmark, Option<String>),
     Disconnect,
     Packet(C),
@@ -88,6 +92,8 @@ struct Snapshot {
     speaking: BTreeSet<u32>,
     ptt: bool,
     audio_ready: bool,
+    microphone: bool,
+    audio_error: String,
     banner: String,
     pin_prompt: Option<String>,
     logs: VecDeque<String>,
@@ -128,6 +134,8 @@ pub struct MobileApp {
 
 impl Drop for MobileApp {
     fn drop(&mut self) {
+        #[cfg(target_os = "android")]
+        platform::unregister();
         let _ = self.tx.send(Cmd::Quit);
         if let Some(t) = self._thread.take() {
             let _ = t.join();
@@ -159,6 +167,10 @@ impl MobileApp {
         apply_mobile_theme(&ctx, &palette);
 
         let (tx, rx) = mpsc::unbounded_channel();
+        #[cfg(target_os = "android")]
+        platform::register(ctx.clone(), tx.clone());
+        #[cfg(not(target_os = "android"))]
+        let _ = tx.send(Cmd::Lifecycle(2));
         let (pub_tx, live) = watch::channel(Snapshot::default());
         let bg_ctx = ctx.clone();
         let thread = std::thread::spawn(move || {
@@ -265,13 +277,9 @@ async fn backend_loop(
     let mut clock = tokio::time::interval(Duration::from_millis(15));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    // Start default Android AAudio capture/playback if available.
-    if let Ok((r, mut m)) = start_audio(Activation::PushToTalk, true, -42.0) {
-        let _ = m.release();
-        running_audio = Some(r);
-        hub.media = Some(m);
-        snap.audio_ready = true;
-    }
+    let mut lifecycle = 0;
+    let mut settings = (Activation::PushToTalk, true, -42.0);
+    let mut opened = 0;
 
     let push_log = |snap: &mut Snapshot, msg: String| {
         if snap.logs.len() >= 100 {
@@ -287,7 +295,10 @@ async fn backend_loop(
                 changed = true;
                 match cmd {
                     Cmd::Quit => break,
+                    Cmd::Lifecycle(state)=>lifecycle=state,
                     Cmd::Connect(b, pwd) => {
+                        snap.state=None;
+                        snap.stats=None;
                         if let Some(old) = active_id.take() {
                             let _ = hub.remove(old);
                         }
@@ -311,24 +322,11 @@ async fn backend_loop(
                         }
                     }
                     Cmd::SetAudio { mode, denoise, threshold } => {
-                        hub.media = None;
-                        running_audio = None;
-                        match start_audio(mode, denoise, threshold) {
-                            Ok((r, mut m)) => {
-                                m.controls.capture.muted = hub.status.muted || hub.status.away;
-                                m.controls.deafen = hub.status.deafened;
-                                let _ = m.release();
-                                running_audio = Some(r);
-                                hub.media = Some(m);
-                                snap.audio_ready = true;
-                            }
-                            Err(e) => {
-                                snap.audio_ready = false;
-                                push_log(&mut snap, format!("Audio error: {e:#}"));
-                            }
-                        }
+                        settings=(mode,denoise,threshold);
+                        opened = -1;
                     }
                     Cmd::Ptt(down) => {
+                        let down=down && snap.microphone;
                         if let Some(m) = &mut hub.media {
                             m.controls.ptt = down;
                             let _ = hub.tick();
@@ -387,6 +385,40 @@ async fn backend_loop(
             }
         }
         if changed {
+            let desired = if hub.active.is_some() { lifecycle } else { 0 };
+            if opened != desired {
+                opened = desired;
+                hub.media = None;
+                running_audio = None;
+                snap.ptt = false;
+                snap.audio_ready = false;
+                snap.microphone = false;
+                snap.audio_error.clear();
+                if desired > 0 {
+                    let (mode, denoise, threshold) = settings;
+                    let mut capture = desired == 2;
+                    let mut result = start_audio(mode, denoise, threshold, capture);
+                    if let Err(e) = &result {
+                        if capture {
+                            snap.audio_error = format!("Microphone: {e:#}");
+                            capture = false;
+                            result = start_audio(mode, denoise, threshold, false);
+                        }
+                    }
+                    match result {
+                        Ok((r, mut m)) => {
+                            m.controls.capture.muted =
+                                !capture || hub.status.muted || hub.status.away;
+                            m.controls.deafen = hub.status.deafened;
+                            running_audio = Some(r);
+                            hub.media = Some(m);
+                            snap.audio_ready = true;
+                            snap.microphone = capture;
+                        }
+                        Err(e) => snap.audio_error = format!("Audio: {e:#}"),
+                    }
+                }
+            }
             snap.status = hub.status;
             if let Some(s) = active_id.and_then(|id| hub.sessions.get(&id)) {
                 snap.state = Some(Arc::new(s.state.clone()));
@@ -411,8 +443,14 @@ fn start_audio(
     mode: Activation,
     denoise: bool,
     threshold: f32,
+    capture: bool,
 ) -> anyhow::Result<(RunningAudio, Media)> {
-    let (running, port) = worker::start(&DeviceOptions::default(), Profile::Voice, 64)?;
+    let start = if capture {
+        worker::start
+    } else {
+        worker::start_playback
+    };
+    let (running, port) = start(&DeviceOptions::default(), Profile::Voice, 64)?;
     let mut media = Media::new(port);
     media.controls.capture.activation = mode;
     media.controls.capture.denoise = denoise;
@@ -422,9 +460,69 @@ fn start_audio(
     Ok((running, media))
 }
 
+fn field(ui: &mut egui::Ui, id: i32, value: &mut String, hint: &str, error: &mut String) -> bool {
+    let width = if id == 5 {
+        (ui.available_width() - 80.).max(60.)
+    } else {
+        ui.available_width()
+    };
+    #[cfg(target_os = "android")]
+    {
+        let label = if value.is_empty() {
+            hint
+        } else if id == 2 {
+            "••••••"
+        } else {
+            value.as_str()
+        };
+        if ui
+            .add_sized([width, 38.], egui::Button::new(label).truncate())
+            .clicked()
+        {
+            if let Err(e) = platform::invoke(Some((id, value))) {
+                *error = e.to_string();
+            }
+        }
+        false
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = error;
+        ui.add(
+            egui::TextEdit::singleline(value)
+                .password(id == 2)
+                .hint_text(hint)
+                .desired_width(width),
+        )
+        .changed()
+    }
+}
+
 impl eframe::App for MobileApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let snap = self.live.borrow().clone();
+        #[cfg(not(target_os = "android"))]
+        let send_chat = false;
+        #[cfg(target_os = "android")]
+        let send_chat = if let Some((id, text, send)) = platform::drain() {
+            match id {
+                0 => {
+                    if ts3::looks_like_ts_address(&text) {
+                        self.protocol = Protocol::TeamSpeak;
+                    }
+                    self.address = text;
+                }
+                1 => self.nick = text,
+                2 => self.password = text,
+                3 => self.fingerprint = text,
+                4 => self.bookmark_name = text,
+                5 => self.chat_draft = text,
+                _ => {}
+            }
+            id == 5 && send
+        } else {
+            false
+        };
         let accent = rgb(self.palette.accent);
         let mint = rgb(self.palette.mint);
         let green = rgb(self.palette.green);
@@ -474,6 +572,33 @@ impl eframe::App for MobileApp {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
+            if self.ptt_held
+                && (self.page != Page::Channels
+                    || !snap.microphone
+                    || !ctx.input(|i| i.pointer.primary_down()))
+            {
+                self.ptt_held = false;
+                let _ = self.tx.send(Cmd::Ptt(false));
+            }
+            if !snap.audio_error.is_empty() {
+                ui.colored_label(red, &snap.audio_error);
+            }
+            #[cfg(target_os = "android")]
+            if snap.state.is_some() && !snap.microphone {
+                if snap.audio_ready {
+                    ui.label("Listen only");
+                }
+                if ui.button("Enable microphone").clicked() {
+                    if let Err(e) = platform::invoke(None) {
+                        self.error = e.to_string();
+                    }
+                    let _ = self.tx.send(Cmd::SetAudio {
+                        mode: self.voice_mode,
+                        denoise: self.denoise,
+                        threshold: self.threshold,
+                    });
+                }
+            }
             if !self.error.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(red, &self.error);
@@ -483,320 +608,329 @@ impl eframe::App for MobileApp {
                 });
                 ui.separator();
             }
-            egui::ScrollArea::vertical().show(ui, |ui| match self.page {
-                Page::Connect => {
-                    ui.heading(self.i18n.t("Connect to Server"));
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.protocol, Protocol::Caber, "Caber (QUIC)");
-                        ui.selectable_value(&mut self.protocol, Protocol::TeamSpeak, "TeamSpeak 3");
-                    });
-                    ui.label(self.i18n.t("Server address"));
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.address)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("voice.example.org:9987"),
-                        )
-                        .changed()
-                        && ts3::looks_like_ts_address(&self.address)
-                    {
-                        self.protocol = Protocol::TeamSpeak;
-                    }
-                    ui.label(self.i18n.t("Nickname"));
-                    ui.add(egui::TextEdit::singleline(&mut self.nick).desired_width(f32::INFINITY));
-                    ui.label(self.i18n.t("Server password (optional)"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.password)
-                            .password(true)
-                            .desired_width(f32::INFINITY),
-                    );
-                    if self.protocol == Protocol::Caber {
-                        ui.label(self.i18n.t("Certificate fingerprint · BLAKE3"));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.fingerprint)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("Optional"),
-                        );
-                    }
-                    ui.label(self.i18n.t("Bookmark name"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.bookmark_name)
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.add_space(6.);
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 44.],
-                            egui::Button::new(
-                                Text::new(self.i18n.t("Connect"))
-                                    .strong()
-                                    .color(Color::WHITE),
-                            )
-                            .fill(primary_fill),
-                        )
-                        .clicked()
-                    {
-                        self.start_connect();
-                    }
-                    if snap.state.is_some()
-                        && ui
+            egui::ScrollArea::vertical()
+                .id_salt(self.page as u8)
+                .stick_to_bottom(self.page == Page::Chat)
+                .show(ui, |ui| match self.page {
+                    Page::Connect => {
+                        ui.heading(self.i18n.t("Connect to Server"));
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(
+                                &mut self.protocol,
+                                Protocol::Caber,
+                                "Caber (QUIC)",
+                            );
+                            ui.selectable_value(
+                                &mut self.protocol,
+                                Protocol::TeamSpeak,
+                                "TeamSpeak 3",
+                            );
+                        });
+                        ui.label(self.i18n.t("Server address"));
+                        if field(
+                            ui,
+                            0,
+                            &mut self.address,
+                            "voice.example.org:9987",
+                            &mut self.error,
+                        ) && ts3::looks_like_ts_address(&self.address)
+                        {
+                            self.protocol = Protocol::TeamSpeak;
+                        }
+                        ui.label(self.i18n.t("Nickname"));
+                        field(ui, 1, &mut self.nick, "Nickname", &mut self.error);
+                        ui.label(self.i18n.t("Server password (optional)"));
+                        field(ui, 2, &mut self.password, "Optional", &mut self.error);
+                        if self.protocol == Protocol::Caber {
+                            ui.label(self.i18n.t("Certificate fingerprint · BLAKE3"));
+                            field(ui, 3, &mut self.fingerprint, "Optional", &mut self.error);
+                        }
+                        ui.label(self.i18n.t("Bookmark name"));
+                        field(ui, 4, &mut self.bookmark_name, "Optional", &mut self.error);
+                        ui.add_space(6.);
+                        if ui
                             .add_sized(
-                                [ui.available_width(), 40.],
-                                egui::Button::new(self.i18n.t("Disconnect")),
+                                [ui.available_width(), 44.],
+                                egui::Button::new(
+                                    Text::new(self.i18n.t("Connect"))
+                                        .strong()
+                                        .color(Color::WHITE),
+                                )
+                                .fill(primary_fill),
                             )
                             .clicked()
-                    {
-                        let _ = self.tx.send(Cmd::Disconnect);
-                    }
-                    if !self.prefs.servers.is_empty() {
-                        ui.separator();
-                        ui.heading(self.i18n.t("Bookmarks"));
-                        for (name, bm) in self.prefs.servers.clone() {
-                            if ui
-                                .button(format!("{}  {} ({})", icon::BOOKMARK, name, bm.address))
-                                .clicked()
-                            {
-                                self.address = bm.address;
-                                self.nick = bm.nick;
-                                self.fingerprint = bm.fingerprint;
-                                self.protocol = bm.protocol;
-                                self.bookmark_name = name;
-                            }
-                        }
-                    }
-                }
-                Page::Channels => {
-                    if let Some(pin) = &snap.pin_prompt {
-                        ui.colored_label(mint, "Verify server BLAKE3 fingerprint:");
-                        ui.monospace(pin);
-                        if ui.button("Trust & Connect").clicked() {
-                            self.fingerprint = pin.clone();
+                        {
                             self.start_connect();
                         }
-                        ui.separator();
-                    }
-                    if let Some(state) = &snap.state {
-                        ui.heading(&state.name);
-                        ui.horizontal(|ui| {
-                            if ui
-                                .button(
-                                    Text::new(if snap.status.muted {
-                                        format!("{} Muted", icon::MICROPHONE_SLASH)
-                                    } else {
-                                        format!("{} Mic", icon::MICROPHONE)
-                                    })
-                                    .color(if snap.status.muted { red } else { Color::WHITE }),
+                        if snap.state.is_some()
+                            && ui
+                                .add_sized(
+                                    [ui.available_width(), 40.],
+                                    egui::Button::new(self.i18n.t("Disconnect")),
                                 )
                                 .clicked()
-                            {
-                                let _ = self.tx.send(Cmd::ToggleMute);
-                            }
-                            if ui
-                                .button(
-                                    Text::new(if snap.status.deafened {
-                                        format!("{} Deaf", icon::SPEAKER_SLASH)
-                                    } else {
-                                        format!("{} Sound", icon::HEADPHONES)
-                                    })
-                                    .color(
-                                        if snap.status.deafened {
-                                            red
-                                        } else {
-                                            Color::WHITE
-                                        },
-                                    ),
-                                )
-                                .clicked()
-                            {
-                                let _ = self.tx.send(Cmd::ToggleDeafen);
-                            }
-                            if ui
-                                .button(
-                                    Text::new(format!("{} Away", icon::MOON))
-                                        .color(if snap.status.away { red } else { Color::WHITE }),
-                                )
-                                .clicked()
-                            {
-                                let _ = self.tx.send(Cmd::ToggleAway);
-                            }
-                        });
-                        if self.voice_mode == Activation::PushToTalk {
-                            let ptt_btn = ui.add_sized(
-                                [ui.available_width(), 52.],
-                                egui::Button::new(
-                                    Text::new(if snap.ptt {
-                                        "Speaking…"
-                                    } else {
-                                        self.i18n.t("Hold PTT")
-                                    })
-                                    .strong()
-                                    .color(Color::WHITE),
-                                )
-                                .fill(if snap.ptt {
-                                    green
-                                } else {
-                                    primary_fill
-                                }),
-                            );
-                            let down = ptt_btn.is_pointer_button_down_on();
-                            if down != self.ptt_held {
-                                self.ptt_held = down;
-                                let _ = self.tx.send(Cmd::Ptt(down));
-                            }
+                        {
+                            let _ = self.tx.send(Cmd::Disconnect);
                         }
-                        ui.separator();
-                        let mut by_channel: BTreeMap<u32, Vec<_>> = BTreeMap::new();
-                        for m in state.members.values() {
-                            by_channel.entry(m.channel).or_default().push(m);
-                        }
-                        let mut chans: Vec<_> = state.channels.values().collect();
-                        chans.sort_by_key(|c| (c.parent.unwrap_or(0), c.order, c.id));
-                        for ch in chans {
-                            let inside = state.me().is_some_and(|m| m.channel == ch.id);
-                            let color = if inside { mint } else { rgb(self.palette.ink) };
-                            if ui
-                                .button(
-                                    Text::new(format!("{}  {}", icon::SPEAKER_HIGH, ch.name))
-                                        .color(color),
-                                )
-                                .clicked()
-                            {
-                                let _ = self.tx.send(Cmd::Packet(C::Join {
-                                    channel: ch.id,
-                                    password: None,
-                                }));
-                            }
-                            if let Some(members) = by_channel.get(&ch.id) {
-                                for m in members {
-                                    let talking = snap.speaking.contains(&m.session);
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(20.);
-                                        ui.colored_label(
-                                            if talking { green } else { dim },
-                                            format!("{}  {}", icon::USER, m.nick),
-                                        );
-                                    });
+                        if !self.prefs.servers.is_empty() {
+                            ui.separator();
+                            ui.heading(self.i18n.t("Bookmarks"));
+                            for (name, bm) in self.prefs.servers.clone() {
+                                if ui
+                                    .button(format!(
+                                        "{}  {} ({})",
+                                        icon::BOOKMARK,
+                                        name,
+                                        bm.address
+                                    ))
+                                    .clicked()
+                                {
+                                    self.address = bm.address;
+                                    self.nick = bm.nick;
+                                    self.fingerprint = bm.fingerprint;
+                                    self.protocol = bm.protocol;
+                                    self.bookmark_name = name;
                                 }
                             }
                         }
-                    } else {
-                        ui.label(&snap.banner);
                     }
-                }
-                Page::Chat => {
-                    if let Some(state) = &snap.state {
-                        for (sender, _chat, text, _) in &state.history {
-                            let who = state
-                                .members
-                                .get(sender)
-                                .map_or("Server", |m| m.nick.as_str());
-                            ui.horizontal_wrapped(|ui| {
-                                ui.colored_label(mint, format!("{who}:"));
-                                ui.label(text);
+                    Page::Channels => {
+                        if let Some(pin) = &snap.pin_prompt {
+                            ui.colored_label(mint, "Verify server BLAKE3 fingerprint:");
+                            ui.monospace(pin);
+                            if ui.button("Trust & Connect").clicked() {
+                                self.fingerprint = pin.clone();
+                                self.start_connect();
+                            }
+                            ui.separator();
+                        }
+                        if let Some(state) = &snap.state {
+                            ui.heading(&state.name);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .button(
+                                        Text::new(if snap.status.muted {
+                                            format!("{} Muted", icon::MICROPHONE_SLASH)
+                                        } else {
+                                            format!("{} Mic", icon::MICROPHONE)
+                                        })
+                                        .color(if snap.status.muted { red } else { Color::WHITE }),
+                                    )
+                                    .clicked()
+                                {
+                                    let _ = self.tx.send(Cmd::ToggleMute);
+                                }
+                                if ui
+                                    .button(
+                                        Text::new(if snap.status.deafened {
+                                            format!("{} Deaf", icon::SPEAKER_SLASH)
+                                        } else {
+                                            format!("{} Sound", icon::HEADPHONES)
+                                        })
+                                        .color(
+                                            if snap.status.deafened {
+                                                red
+                                            } else {
+                                                Color::WHITE
+                                            },
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    let _ = self.tx.send(Cmd::ToggleDeafen);
+                                }
+                                if ui
+                                    .button(
+                                        Text::new(format!("{} Away", icon::MOON)).color(
+                                            if snap.status.away { red } else { Color::WHITE },
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    let _ = self.tx.send(Cmd::ToggleAway);
+                                }
+                            });
+                            if snap.microphone && self.voice_mode == Activation::PushToTalk {
+                                let ptt_btn =
+                                    ui.add_sized(
+                                        [ui.available_width(), 52.],
+                                        egui::Button::new(
+                                            Text::new(if snap.ptt {
+                                                "Speaking…"
+                                            } else {
+                                                self.i18n.t("Hold PTT")
+                                            })
+                                            .strong()
+                                            .color(Color::WHITE),
+                                        )
+                                        .fill(if snap.ptt { green } else { primary_fill }),
+                                    );
+                                let down = ptt_btn.is_pointer_button_down_on();
+                                if down != self.ptt_held {
+                                    self.ptt_held = down;
+                                    let _ = self.tx.send(Cmd::Ptt(down));
+                                }
+                            }
+                            ui.separator();
+                            let mut by_channel: BTreeMap<u32, Vec<_>> = BTreeMap::new();
+                            for m in state.members.values() {
+                                by_channel.entry(m.channel).or_default().push(m);
+                            }
+                            let mut chans: Vec<_> = state.channels.values().collect();
+                            chans.sort_by_key(|c| (c.parent.unwrap_or(0), c.order, c.id));
+                            for ch in chans {
+                                let inside = state.me().is_some_and(|m| m.channel == ch.id);
+                                let color = if inside { mint } else { rgb(self.palette.ink) };
+                                if ui
+                                    .button(
+                                        Text::new(format!("{}  {}", icon::SPEAKER_HIGH, ch.name))
+                                            .color(color),
+                                    )
+                                    .clicked()
+                                {
+                                    let _ = self.tx.send(Cmd::Packet(C::Join {
+                                        channel: ch.id,
+                                        password: None,
+                                    }));
+                                }
+                                if let Some(members) = by_channel.get(&ch.id) {
+                                    for m in members {
+                                        let talking = snap.speaking.contains(&m.session);
+                                        ui.horizontal(|ui| {
+                                            ui.add_space(20.);
+                                            ui.colored_label(
+                                                if talking { green } else { dim },
+                                                format!("{}  {}", icon::USER, m.nick),
+                                            );
+                                        });
+                                    }
+                                }
+                            }
+                        } else {
+                            ui.label(&snap.banner);
+                        }
+                    }
+                    Page::Chat => {
+                        if let Some(state) = &snap.state {
+                            for (sender, _chat, text, _) in &state.history {
+                                let who = state
+                                    .members
+                                    .get(sender)
+                                    .map_or("Server", |m| m.nick.as_str());
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.colored_label(mint, format!("{who}:"));
+                                    ui.label(text);
+                                });
+                            }
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                field(
+                                    ui,
+                                    5,
+                                    &mut self.chat_draft,
+                                    self.i18n.t("Type a message..."),
+                                    &mut self.error,
+                                );
+                                if (ui.button("Send").clicked() || send_chat)
+                                    && !self.chat_draft.trim().is_empty()
+                                    && state.me().is_some()
+                                {
+                                    let raw = std::mem::take(&mut self.chat_draft);
+                                    let room_id = state.me().unwrap().channel;
+                                    let mod_ctx = ModContext {
+                                        nick: state.me().map_or("", |m| m.nick.as_str()),
+                                        channel: state.room().map_or("", |r| r.name.as_str()),
+                                        server: &state.name,
+                                        args: "",
+                                    };
+                                    if let Some(act) = self.mods.run_command(&raw, &mod_ctx) {
+                                        match act {
+                                            ModAction::Chat(m) => {
+                                                let _ = self.tx.send(Cmd::Packet(C::Message(
+                                                    Chat::Channel(room_id),
+                                                    m,
+                                                )));
+                                            }
+                                            ModAction::Rename(n) => {
+                                                let _ = self.tx.send(Cmd::Packet(C::Rename(n)));
+                                            }
+                                            ModAction::Log(_) => {}
+                                        }
+                                    } else {
+                                        let _ = self.tx.send(Cmd::Packet(C::Message(
+                                            Chat::Channel(room_id),
+                                            raw,
+                                        )));
+                                    }
+                                }
+                            });
+                        } else {
+                            for line in &snap.logs {
+                                ui.label(line);
+                            }
+                        }
+                    }
+                    Page::Settings => {
+                        ui.heading(self.i18n.t("Language"));
+                        let langs = self.i18n.available();
+                        let cur = self.i18n.current.clone();
+                        for (code, name) in langs {
+                            if ui.selectable_label(code == cur, name).clicked() {
+                                self.prefs.language = code.clone();
+                                self.i18n.set_language(&code);
+                                self.save_prefs();
+                            }
+                        }
+                        ui.separator();
+                        ui.heading("Voice");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut self.voice_mode, Activation::PushToTalk, "PTT");
+                            ui.radio_value(&mut self.voice_mode, Activation::Vad, "VAD");
+                            ui.radio_value(&mut self.voice_mode, Activation::Continuous, "Open");
+                        });
+                        ui.checkbox(&mut self.denoise, "RNNoise suppression");
+                        if self.voice_mode == Activation::Vad {
+                            ui.add(
+                                egui::Slider::new(&mut self.threshold, -80.0..=-5.0)
+                                    .text("VAD dBFS"),
+                            );
+                        }
+                        if ui.button(self.i18n.t("Apply")).clicked() {
+                            let _ = self.tx.send(Cmd::SetAudio {
+                                mode: self.voice_mode,
+                                denoise: self.denoise,
+                                threshold: self.threshold,
                             });
                         }
                         ui.separator();
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.chat_draft)
-                                    .hint_text(self.i18n.t("Type a message..."))
-                                    .desired_width((ui.available_width() - 80.).max(100.)),
-                            );
-                            if ui.button("Send").clicked() && !self.chat_draft.trim().is_empty() {
-                                let raw = std::mem::take(&mut self.chat_draft);
-                                let room_id = state.room().map_or(0, |r| r.id);
-                                let mod_ctx = ModContext {
-                                    nick: state.me().map_or("", |m| m.nick.as_str()),
-                                    channel: state.room().map_or("", |r| r.name.as_str()),
-                                    server: &state.name,
-                                    args: "",
-                                };
-                                if let Some(act) = self.mods.run_command(&raw, &mod_ctx) {
-                                    match act {
-                                        ModAction::Chat(m) => {
-                                            let _ = self.tx.send(Cmd::Packet(C::Message(
-                                                Chat::Channel(room_id),
-                                                m,
-                                            )));
-                                        }
-                                        ModAction::Rename(n) => {
-                                            let _ = self.tx.send(Cmd::Packet(C::Rename(n)));
-                                        }
-                                        ModAction::Log(_) => {}
-                                    }
-                                } else {
-                                    let _ = self
-                                        .tx
-                                        .send(Cmd::Packet(C::Message(Chat::Channel(room_id), raw)));
-                                }
-                            }
-                        });
-                    } else {
-                        for line in &snap.logs {
-                            ui.label(line);
-                        }
-                    }
-                }
-                Page::Settings => {
-                    ui.heading(self.i18n.t("Language"));
-                    let langs = self.i18n.available();
-                    let cur = self.i18n.current.clone();
-                    for (code, name) in langs {
-                        if ui.selectable_label(code == cur, name).clicked() {
-                            self.prefs.language = code.clone();
-                            self.i18n.set_language(&code);
-                            self.save_prefs();
-                        }
-                    }
-                    ui.separator();
-                    ui.heading("Voice");
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut self.voice_mode, Activation::PushToTalk, "PTT");
-                        ui.radio_value(&mut self.voice_mode, Activation::Vad, "VAD");
-                        ui.radio_value(&mut self.voice_mode, Activation::Continuous, "Open");
-                    });
-                    ui.checkbox(&mut self.denoise, "RNNoise suppression");
-                    if self.voice_mode == Activation::Vad {
-                        ui.add(
-                            egui::Slider::new(&mut self.threshold, -80.0..=-5.0).text("VAD dBFS"),
-                        );
-                    }
-                    if ui.button(self.i18n.t("Apply")).clicked() {
-                        let _ = self.tx.send(Cmd::SetAudio {
-                            mode: self.voice_mode,
-                            denoise: self.denoise,
-                            threshold: self.threshold,
-                        });
-                    }
-                    ui.separator();
-                    ui.heading(self.i18n.t("Mods & Themes"));
-                    let mut reload = false;
-                    let mut save_mods = false;
-                    if ui.button(self.i18n.t("Create Sample Mod")).clicked() {
-                        let _ = self.mods.create_sample_mod();
-                        reload = true;
-                    }
-                    for m in &mut self.mods.mods {
-                        if ui.checkbox(&mut m.enabled, &m.manifest.name).changed() {
-                            if m.enabled {
-                                self.prefs.disabled_mods.remove(&m.manifest.id);
-                            } else {
-                                self.prefs.disabled_mods.insert(m.manifest.id.clone());
-                            }
-                            save_mods = true;
+                        ui.heading(self.i18n.t("Mods & Themes"));
+                        let mut reload = false;
+                        let mut save_mods = false;
+                        if ui.button(self.i18n.t("Create Sample Mod")).clicked() {
+                            let _ = self.mods.create_sample_mod();
                             reload = true;
                         }
+                        for m in &mut self.mods.mods {
+                            if ui.checkbox(&mut m.enabled, &m.manifest.name).changed() {
+                                if m.enabled {
+                                    self.prefs.disabled_mods.remove(&m.manifest.id);
+                                } else {
+                                    self.prefs.disabled_mods.insert(m.manifest.id.clone());
+                                }
+                                save_mods = true;
+                                reload = true;
+                            }
+                        }
+                        if save_mods {
+                            self.save_prefs();
+                        }
+                        if reload {
+                            self.reload_mods(ctx);
+                        }
+                        ui.separator();
+                        ui.colored_label(dim, format!("UID: {}", self.uid));
                     }
-                    if save_mods {
-                        self.save_prefs();
-                    }
-                    if reload {
-                        self.reload_mods(ctx);
-                    }
-                    ui.separator();
-                    ui.colored_label(dim, format!("UID: {}", self.uid));
-                }
-            });
+                });
         });
     }
 }
@@ -804,6 +938,9 @@ impl eframe::App for MobileApp {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: android_activity::AndroidApp) {
+    platform::ACTIVITY.with(|a| {
+        let _ = a.set(app.clone());
+    });
     if let Some(dir) = app.internal_data_path() {
         // SAFETY: called once at startup before any worker threads are spawned.
         unsafe { std::env::set_var("CABER_DATA_DIR", dir) };

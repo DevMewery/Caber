@@ -157,6 +157,21 @@ pub fn start(
     bitrate_kbps: u16,
 ) -> Result<(RunningAudio, AudioPort), StartError> {
     let engine = Engine::new(profile, bitrate_kbps)?;
+    spawn(engine, device::open(options)?)
+}
+
+/// Start playback without querying or opening a microphone. `input_id` is ignored.
+/// The returned port accepts media and commands but never produces outgoing frames.
+pub fn start_playback(
+    options: &DeviceOptions,
+    profile: Profile,
+    bitrate_kbps: u16,
+) -> Result<(RunningAudio, AudioPort), StartError> {
+    let engine = Engine::new(profile, bitrate_kbps)?;
+    spawn(engine, device::open_playback(options)?)
+}
+
+fn spawn(engine: Engine, devices: Devices) -> Result<(RunningAudio, AudioPort), StartError> {
     let Devices {
         input,
         output,
@@ -164,7 +179,7 @@ pub fn start(
         output_rate,
         streams,
         ..
-    } = device::open(options)?;
+    } = devices;
     let (mut pump, port) = Pump::new(engine, input, output, input_rate, output_rate)?;
     pump.stats = streams.stats.clone();
     let shared = port.shared.clone();
@@ -392,6 +407,46 @@ impl Pump {
 mod tests {
     use super::*;
     use crate::dsp::{Activation, CaptureSettings};
+
+    #[test]
+    fn disconnected_input_still_plays_incoming_voice() {
+        let input = RingBuffer::new(1).1;
+        let (output, mut dac) = RingBuffer::new(2048);
+        let engine = Engine::new(Profile::Voice, 32).unwrap();
+        let (mut pump, mut port) = Pump::new(engine, input, output, SAMPLE_RATE, 44100).unwrap();
+        let controls = Controls {
+            transmit: Some(7),
+            ptt: true,
+            ..Default::default()
+        };
+        assert!(port.command(Command::Controls(controls)).is_ok());
+        let mut encoder = crate::codec::Encoder::new(Profile::Voice, 32).unwrap();
+        let tone = std::array::from_fn(|i| (i as f32 * 0.06).sin() * 0.5);
+        let mut bytes = [0; crate::MAX_OPUS_BYTES];
+        let start = Instant::now();
+        let mut heard = false;
+        for sequence in 0..10 {
+            let arrival = start + Duration::from_millis(u64::from(sequence) * 20);
+            let len = encoder.encode(&tone, &mut bytes).unwrap();
+            assert!(port.receive(Incoming {
+                peer: Peer {
+                    connection: 1,
+                    session: 2,
+                },
+                uid: Uid([1; 32]),
+                sequence,
+                arrival,
+                frame: OpusFrame::from_payload(&bytes[..len]).unwrap(),
+            }));
+            pump.tick(arrival);
+            while let Ok(sample) = dac.pop() {
+                heard |= sample.abs() > 0.01;
+            }
+            assert!(port.next_frame(7).is_none());
+        }
+        assert!(heard);
+        assert_eq!((port.errors(), port.dropped()), (0, 0));
+    }
 
     #[test]
     fn closed_ptt_discards_audio_before_resampling_and_reopens_cleanly() {

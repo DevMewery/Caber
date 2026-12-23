@@ -6,8 +6,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use caber_proto::{
     identity::Uid,
     packets::{
-        BanTarget, Channel, Chat, ClientPacket as C, ConnectionInfo, Group, Lifetime, Member,
-        Profile, Scope, ServerPacket as S, Status,
+        Ban, BanTarget, Channel, Chat, ClientPacket as C, ConnectionInfo, Group, Lifetime, Member,
+        PasswordChange, Profile, Scope, ServerPacket as S, Status,
     },
     paths::Paths,
     permissions::Permissions,
@@ -25,8 +25,8 @@ use std::{
 use tokio::time::timeout;
 use tsclientlib::{
     ChannelId, ChannelType, ClientId, Codec, Connection, DisconnectOptions, Identity as TsIdentity,
-    InMessage, MaxClients, MessageTarget, OutCommandExt, PacketStat, Reason, StreamItem,
-    TextMessageTargetMode, Version,
+    InMessage, MaxClients, MessageTarget, OutCommandExt, PacketStat, Reason, ServerGroupId,
+    StreamItem, TextMessageTargetMode, Version,
     data::{self, ChannelOptions},
     messages::c2s,
     prelude::*,
@@ -47,12 +47,13 @@ pub(crate) struct TeamSpeakBackend {
 
 fn strip_ts_scheme(input: &str) -> &str {
     let s = input.trim();
-    if let Some(rest) = s.strip_prefix("ts3server://") {
-        rest.trim_end_matches('/')
-    } else if let Some(rest) = s.strip_prefix("ts3://") {
-        rest.trim_end_matches('/')
-    } else {
-        s
+    match s.split_once("://") {
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("ts3") || scheme.eq_ignore_ascii_case("ts3server") =>
+        {
+            rest.trim_end_matches('/')
+        }
+        _ => s,
     }
 }
 
@@ -350,6 +351,73 @@ fn sync_state(con: &data::Connection, state: &mut State, mut out: Option<&mut Ve
         .retain(|id, _| state.members.contains_key(id));
 }
 
+fn codec_quality(kbps: u16) -> u8 {
+    (kbps.saturating_sub(16) / 8).min(10) as u8
+}
+
+// Caber uses an index, but TeamSpeak needs the preceding sibling's ID.
+fn predecessor(state: &State, channel: &Channel) -> ChannelId {
+    let mut siblings: Vec<_> = state
+        .channels
+        .values()
+        .filter(|other| other.parent == channel.parent && other.id != channel.id)
+        .collect();
+    siblings.sort_by_key(|ch| (ch.order, ch.id));
+    let index = (channel.order.max(0) as usize).min(siblings.len());
+    ChannelId(siblings[..index].last().map_or(0, |ch| ch.id.into()))
+}
+
+fn chat_target(own: ClientId, room: u32, sender: ClientId, target: MessageTarget) -> Option<Chat> {
+    Some(match target {
+        MessageTarget::Server => Chat::Server,
+        MessageTarget::Channel => Chat::Channel(room),
+        MessageTarget::Client(peer) => {
+            Chat::Private(u32::from(if sender == own { peer } else { sender }.0))
+        }
+        MessageTarget::Poke(_) => return None,
+    })
+}
+
+// tsclientlib consumes notifytextmessage and notifyclientpoke in its bookkeeper.
+fn collect_book_messages(
+    book: &data::Connection,
+    events: Vec<tsclientlib::events::Event>,
+    queue: &mut VecDeque<Event>,
+) {
+    let room = book
+        .clients
+        .get(&book.own_client)
+        .map_or(0, |c| c.channel.0.min(u32::MAX as u64) as u32);
+    for event in events {
+        if let tsclientlib::events::Event::Message {
+            target,
+            invoker,
+            message,
+        } = event
+        {
+            let sender = u32::from(invoker.id.0);
+            let packet = match chat_target(book.own_client, room, invoker.id, target) {
+                Some(chat) => S::Message {
+                    sender,
+                    chat,
+                    text: message,
+                    unix_ms: now_unix_ms(),
+                },
+                None => S::Poke(sender, message),
+            };
+            queue.push_back(Event::Packet(packet));
+        }
+    }
+}
+
+fn check_voice_route(route: Route, room: u32) -> Result<()> {
+    ensure!(
+        route == Route::Channel(room),
+        "TeamSpeak voice requires the current channel"
+    );
+    Ok(())
+}
+
 impl TeamSpeakBackend {
     pub(crate) async fn connect(
         server: &Bookmark,
@@ -403,7 +471,10 @@ impl TeamSpeakBackend {
                 })?
                 .context("TeamSpeak connection closed during handshake")?;
             match item {
-                Ok(StreamItem::BookEvents(_)) => {
+                Ok(StreamItem::BookEvents(events)) => {
+                    if let Ok(book) = con.get_state() {
+                        collect_book_messages(book, events, &mut initial_queue);
+                    }
                     let ready = con.get_state().ok().map(|ts_state| {
                         let need_sub = !subscribed;
                         let has_me = ts_state.clients.contains_key(&ts_state.own_client);
@@ -542,13 +613,16 @@ impl TeamSpeakBackend {
         let own = ts_state.own_client;
         match packet {
             C::Join { channel, password } => {
-                let cmd = c2s::OutClientMovePart {
-                    client_id: own,
-                    channel_id: ChannelId(u64::from(channel)),
-                    channel_password: password.map(Cow::Owned),
+                let mut cmd = ts_state
+                    .clients
+                    .get(&own)
+                    .context("Not in client list")?
+                    .client_move(ChannelId(u64::from(channel)));
+                if let Some(password) = &password {
+                    cmd = cmd.set_password(password);
                 }
-                .to_packet();
-                cmd.send(&mut self.con)
+                cmd.to_packet()
+                    .send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak join channel failed: {e}"))?;
             }
             C::SetStatus(s) => {
@@ -561,44 +635,50 @@ impl TeamSpeakBackend {
                 } else {
                     upd = upd.set_away(None);
                 }
-                upd.send(&mut self.con)
+                upd.send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak status update failed: {e}"))?;
             }
             C::Rename(nick) => {
                 ts_state
                     .client_update()
                     .set_name(&nick)
-                    .send(&mut self.con)
+                    .send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak rename failed: {e}"))?;
             }
             C::Message(chat, text) => {
                 let target = match chat {
                     Chat::Server => MessageTarget::Server,
-                    Chat::Channel(_) => MessageTarget::Channel,
-                    Chat::Private(peer) => MessageTarget::Client(ClientId(peer as u16)),
+                    Chat::Channel(room) => {
+                        ensure!(
+                            state.me().is_some_and(|m| m.channel == room),
+                            "Different channel"
+                        );
+                        MessageTarget::Channel
+                    }
+                    Chat::Private(peer) => MessageTarget::Client(ClientId(peer.try_into()?)),
                 };
                 ts_state
                     .send_message(target, &text)
-                    .send(&mut self.con)
+                    .send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak send message failed: {e}"))?;
             }
             C::Poke(target, text) => {
                 let cl = ts_state
                     .clients
-                    .get(&ClientId(target as u16))
+                    .get(&ClientId(target.try_into()?))
                     .context("Target client not found")?;
                 cl.poke(&text)
-                    .send(&mut self.con)
+                    .send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak poke failed: {e}"))?;
             }
             C::Move(target, channel) => {
                 let cmd = c2s::OutClientMovePart {
-                    client_id: ClientId(target as u16),
+                    client_id: ClientId(target.try_into()?),
                     channel_id: ChannelId(u64::from(channel)),
                     channel_password: None,
                 }
                 .to_packet();
-                cmd.send(&mut self.con)
+                cmd.send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak move failed: {e}"))?;
             }
             C::Kick {
@@ -607,7 +687,7 @@ impl TeamSpeakBackend {
                 reason,
             } => {
                 let cmd = c2s::OutClientKickPart {
-                    client_id: ClientId(session as u16),
+                    client_id: ClientId(session.try_into()?),
                     reason: match scope {
                         Scope::Server => Reason::KickServer,
                         Scope::Channel(_) => Reason::KickChannel,
@@ -615,10 +695,37 @@ impl TeamSpeakBackend {
                     reason_message: (!reason.is_empty()).then_some(Cow::Owned(reason)),
                 }
                 .to_packet();
-                cmd.send(&mut self.con)
+                cmd.send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak kick failed: {e}"))?;
             }
             C::Ban(ban) => {
+                let time = ban
+                    .expires_unix_s
+                    .map(|expiry| {
+                        let seconds = expiry.saturating_sub(now_unix_ms() / 1000);
+                        ensure!(
+                            seconds > 0 && seconds <= i32::MAX as u64,
+                            "Invalid ban duration"
+                        );
+                        Ok::<_, anyhow::Error>(time::Duration::seconds(seconds as i64))
+                    })
+                    .transpose()?;
+                if let BanTarget::Ip(ip) = ban.target {
+                    c2s::OutBanAddPart {
+                        ip: Some(ip),
+                        name: None,
+                        uid: None,
+                        time,
+                        ban_reason: Some(Cow::Owned(ban.reason)),
+                    }
+                    .to_packet()
+                    .send_with_result(&mut self.con)?;
+                    return Ok(());
+                }
+                ensure!(
+                    !matches!(ban.target, BanTarget::Both(..)),
+                    "Set separate IP and client bans on TeamSpeak"
+                );
                 let target_id = match ban.target {
                     BanTarget::User(uid) | BanTarget::Both(uid, _) => state
                         .members
@@ -631,36 +738,129 @@ impl TeamSpeakBackend {
                     target_id.context("TeamSpeak ban requires an online client target")?;
                 let cmd = c2s::OutBanClientPart {
                     client_id,
-                    time: None,
+                    time,
                     ban_reason: (!ban.reason.is_empty()).then_some(Cow::Owned(ban.reason)),
                 }
                 .to_packet();
-                cmd.send(&mut self.con)
+                cmd.send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak ban failed: {e}"))?;
+            }
+            C::ListBans => {
+                c2s::OutBanListRequestMessage::new().send_with_result(&mut self.con)?;
+                state.bans.clear();
+            }
+            C::Unban(id) => {
+                c2s::OutBanDelPart {
+                    ban_id: id.try_into()?,
+                }
+                .to_packet()
+                .send_with_result(&mut self.con)?;
+                c2s::OutBanListRequestMessage::new().send_with_result(&mut self.con)?;
+                state.bans.clear();
+            }
+            C::Subscribe(id, enabled) => {
+                ts_state
+                    .channels
+                    .get(&ChannelId(id.into()))
+                    .context("Unknown channel")?
+                    .set_subscribed(enabled)
+                    .send_with_result(&mut self.con)?;
+            }
+            C::GrantTalk(id, enabled) => {
+                c2s::OutClientEditPart {
+                    client_id: ClientId(id.try_into()?),
+                    description: None,
+                    talk_power_granted: Some(enabled),
+                }
+                .to_packet()
+                .send_with_result(&mut self.con)?;
+            }
+            C::SetMembership {
+                uid,
+                group,
+                enabled,
+            } => {
+                let client = ts_state
+                    .clients
+                    .values()
+                    .find(|c| ts_uid(c) == uid)
+                    .context("Select an online TeamSpeak user")?;
+                let group = ServerGroupId(group.into());
+                ensure!(
+                    ts_state.server_groups.contains_key(&group),
+                    "Unknown server group"
+                );
+                let command = if enabled {
+                    client.add_server_group(group)
+                } else {
+                    client.remove_server_group(group)
+                };
+                command.send_with_result(&mut self.con)?;
+            }
+            C::SaveGroup(group) => {
+                ensure!(
+                    group.scope == Scope::Server
+                        && group.icon.is_none()
+                        && group.permissions == Permissions::default(),
+                    "TeamSpeak group powers and icons must be managed in TeamSpeak"
+                );
+                let server_group_id = ServerGroupId(group.id.into());
+                let name = Cow::Owned(group.name);
+                let command = if ts_state.server_groups.contains_key(&server_group_id) {
+                    c2s::OutServerGroupRenamePart {
+                        server_group_id,
+                        name,
+                    }
+                    .to_packet()
+                } else {
+                    c2s::OutServerGroupAddPart {
+                        name,
+                        group_type: None,
+                    }
+                    .to_packet()
+                };
+                command.send_with_result(&mut self.con)?;
+            }
+            C::DeleteGroup(id) => {
+                c2s::OutServerGroupDelPart {
+                    server_group_id: ServerGroupId(id.into()),
+                    force: false,
+                }
+                .to_packet()
+                .send_with_result(&mut self.con)?;
             }
             C::UsePrivilegeKey(token) => {
                 let cmd = c2s::OutTokenUsePart {
                     token: Cow::Owned(token),
                 }
                 .to_packet();
-                cmd.send(&mut self.con)
+                cmd.send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak privilege key failed: {e}"))?;
             }
             C::DeleteChannel(id) => {
                 let cmd = c2s::OutChannelDeletePart {
                     channel_id: ChannelId(u64::from(id)),
-                    force: true,
+                    force: false,
                 }
                 .to_packet();
-                cmd.send(&mut self.con)
+                cmd.send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak delete channel failed: {e}"))?;
             }
             C::SaveChannel {
                 create: true,
                 channel: c,
-                ..
+                password,
             } => {
-                let mut opts = ChannelOptions::new(&c.name);
+                ensure!(
+                    c.thresholds == Permissions::default(),
+                    "TeamSpeak uses separate channel permissions"
+                );
+                let mut opts = ChannelOptions::new(&c.name)
+                    .codec_quality(codec_quality(c.bitrate_kbps))
+                    .order(predecessor(state, &c));
+                if let PasswordChange::Set(ref pwd) = password {
+                    opts = opts.password(pwd);
+                }
                 if let Some(parent) = c.parent {
                     opts = opts.parent_id(ChannelId(u64::from(parent)));
                 }
@@ -682,24 +882,94 @@ impl TeamSpeakBackend {
                 ts_state
                     .server
                     .add_channel(opts)
-                    .send(&mut self.con)
+                    .send_with_result(&mut self.con)
                     .map_err(|e| anyhow!("TeamSpeak create channel failed: {e}"))?;
+            }
+            C::SaveChannel {
+                create: false,
+                channel: c,
+                password,
+            } => {
+                let old = state.channels.get(&c.id).context("Unknown channel")?;
+                ensure!(
+                    old.thresholds == c.thresholds,
+                    "TeamSpeak uses separate channel permissions"
+                );
+                let ch = ts_state
+                    .channels
+                    .get(&ChannelId(c.id.into()))
+                    .context("Unknown channel")?;
+                let mut edit = ch.edit();
+                if c.name != old.name {
+                    edit.name = Some(Cow::Borrowed(&c.name));
+                }
+                if c.topic != old.topic {
+                    edit.topic = Some(Cow::Borrowed(&c.topic));
+                }
+                if c.lifetime != old.lifetime {
+                    edit = edit.set_channel_type(match c.lifetime {
+                        Lifetime::Permanent => ChannelType::Permanent,
+                        Lifetime::SemiPermanent => ChannelType::SemiPermanent,
+                        Lifetime::Temporary => ChannelType::Temporary,
+                    });
+                }
+                if c.slots != old.slots {
+                    edit = edit.set_max_clients(
+                        c.slots.map_or(MaxClients::Unlimited, MaxClients::Limited),
+                    );
+                }
+                if c.profile != old.profile {
+                    edit.codec = Some(if c.profile == Profile::Voice {
+                        Codec::OpusVoice
+                    } else {
+                        Codec::OpusMusic
+                    });
+                }
+                if c.bitrate_kbps != old.bitrate_kbps {
+                    edit.codec_quality = Some(codec_quality(c.bitrate_kbps));
+                }
+                match &password {
+                    PasswordChange::Set(p) => edit = edit.set_password(Some(p)),
+                    PasswordChange::Remove => edit = edit.set_password(None),
+                    PasswordChange::Keep => {}
+                }
+                let moving = old.parent != c.parent || old.order != c.order;
+                let move_cmd = moving.then(|| {
+                    ch.channel_move(
+                        ChannelId(c.parent.unwrap_or(0).into()),
+                        predecessor(state, &c),
+                    )
+                });
+                if c.name != old.name
+                    || c.topic != old.topic
+                    || c.lifetime != old.lifetime
+                    || c.slots != old.slots
+                    || c.profile != old.profile
+                    || c.bitrate_kbps != old.bitrate_kbps
+                    || password != PasswordChange::Keep
+                {
+                    edit.to_packet().send_with_result(&mut self.con)?;
+                }
+                if let Some(cmd) = move_cmd {
+                    cmd.send_with_result(&mut self.con)?;
+                }
             }
             C::Inspect(target) => {
                 let member = state.members.get(&target).cloned();
                 let stats = self.stats();
-                let (uid, os) = if let Some(cl) = ts_state.clients.get(&ClientId(target as u16)) {
-                    (
-                        ts_uid(cl),
-                        cl.optional_data
-                            .as_ref()
-                            .map_or_else(|| "TeamSpeak 3".into(), |d| d.platform.clone()),
-                    )
-                } else if let Some(m) = member {
-                    (m.uid, "TeamSpeak 3".into())
-                } else {
-                    bail!("Client not found");
-                };
+                let (uid, os) =
+                    if let Some(cl) = ts_state.clients.get(&ClientId(target.try_into()?)) {
+                        (
+                            ts_uid(cl),
+                            cl.optional_data
+                                .as_ref()
+                                .map_or_else(|| "TeamSpeak 3".into(), |d| d.platform.clone()),
+                        )
+                    } else if let Some(m) = member {
+                        (m.uid, "TeamSpeak 3".into())
+                    } else {
+                        bail!("Client not found");
+                    };
                 self.queue.push_back(Event::Packet(S::Info(ConnectionInfo {
                     session: target,
                     uid,
@@ -749,7 +1019,12 @@ impl TeamSpeakBackend {
         TS3_MAX_OPUS_BYTES
     }
 
-    pub(crate) fn transmit(&mut self, state: &mut State, payload: &[u8]) -> Result<()> {
+    pub(crate) fn transmit(
+        &mut self,
+        state: &mut State,
+        route: Route,
+        payload: &[u8],
+    ) -> Result<()> {
         ensure!(
             (1..=self.mtu()).contains(&payload.len()),
             "Invalid Opus frame size"
@@ -759,6 +1034,10 @@ impl TeamSpeakBackend {
             !me.status.muted && !me.status.deafened && !me.status.away,
             "Transmission is disabled"
         );
+        check_voice_route(route, me.channel)?;
+        if !self.con.can_send_audio() {
+            return Ok(());
+        }
         let codec = match state.room().map(|r| &r.profile) {
             Some(Profile::Music) => CodecType::OpusMusic,
             _ => CodecType::OpusVoice,
@@ -768,9 +1047,9 @@ impl TeamSpeakBackend {
             codec,
             data: payload,
         });
-        if let Err(tsclientlib::Error::NotConnected) = self.con.send_audio(packet) {
-            return Ok(());
-        }
+        self.con
+            .send_audio(packet)
+            .context("TeamSpeak audio send failed")?;
         self.tx_id = self.tx_id.wrapping_add(1);
         state.speakers.insert(state.session, Instant::now());
         Ok(())
@@ -780,7 +1059,7 @@ impl TeamSpeakBackend {
         loop {
             if let Some(ev) = self.queue.pop_front() {
                 if let Event::Packet(ref p) = ev {
-                    if matches!(p, S::Message { .. }) {
+                    if matches!(p, S::Message { .. } | S::BanEntry(..)) {
                         state.record_message(p)?;
                     }
                 }
@@ -793,10 +1072,35 @@ impl TeamSpeakBackend {
                 });
             };
             match item {
-                Ok(StreamItem::BookEvents(_)) => {
+                Ok(StreamItem::BookEvents(events)) => {
                     if let Ok(ts_state) = self.con.get_state() {
                         sync_state(ts_state, state, Some(&mut self.queue));
+                        collect_book_messages(ts_state, events, &mut self.queue);
                     }
+                }
+                Ok(StreamItem::MessageEvent(InMessage::BanList(list))) => {
+                    for part in list.iter().take(1024) {
+                        let target = if part.uid.0.is_empty() {
+                            BanTarget::Ip(part.ip)
+                        } else {
+                            BanTarget::User(Uid(*blake3::hash(&part.uid.0).as_bytes()))
+                        };
+                        let expires_unix_s = (part.duration.whole_seconds() > 0).then(|| {
+                            part.created
+                                .unix_timestamp()
+                                .saturating_add(part.duration.whole_seconds())
+                                .max(0) as u64
+                        });
+                        self.queue.push_back(Event::Packet(S::BanEntry(
+                            part.ban_id.into(),
+                            Ban {
+                                target,
+                                expires_unix_s,
+                                reason: part.reason.clone(),
+                            },
+                        )));
+                    }
+                    self.queue.push_back(Event::Packet(S::BansEnd));
                 }
                 Ok(StreamItem::MessageEvent(InMessage::TextMessage(msg))) => {
                     Self::collect_text(&self.con, &msg, &mut self.queue);
@@ -898,6 +1202,7 @@ mod tests {
 
     #[test]
     fn ts_scheme_detection_and_stripping() {
+        assert_eq!(strip_ts_scheme(" TS3SERVER://localhost/ "), "localhost");
         assert!(has_ts_scheme("ts3://voice.example.org:9987"));
         assert!(has_ts_scheme("ts3server://localhost"));
         assert!(!has_ts_scheme("voice.example.org:9987"));
@@ -909,6 +1214,64 @@ mod tests {
             strip_ts_scheme("ts3server://127.0.0.1:9987"),
             "127.0.0.1:9987"
         );
+    }
+
+    #[test]
+    fn book_chat_selects_peer_for_both_directions_and_separates_pokes() {
+        let me = ClientId(7);
+        let peer = ClientId(9);
+        for (sender, recipient) in [(me, peer), (peer, me)] {
+            assert_eq!(
+                chat_target(me, 12, sender, MessageTarget::Client(recipient)),
+                Some(Chat::Private(9))
+            );
+        }
+        assert_eq!(
+            chat_target(me, 12, peer, MessageTarget::Channel),
+            Some(Chat::Channel(12))
+        );
+        assert_eq!(
+            chat_target(me, 12, peer, MessageTarget::Server),
+            Some(Chat::Server)
+        );
+        assert_eq!(chat_target(me, 12, peer, MessageTarget::Poke(peer)), None);
+    }
+
+    #[test]
+    fn ts_voice_never_broadcasts_whispers_or_stale_channel_frames() {
+        assert!(check_voice_route(Route::Channel(7), 7).is_ok());
+        assert!(check_voice_route(Route::Channel(8), 7).is_err());
+        assert!(check_voice_route(Route::Whisper(7), 7).is_err());
+    }
+
+    #[test]
+    fn channel_move_uses_final_index_after_removing_source() {
+        let mut state = State::default();
+        for (order, id) in [30, 10, 20].into_iter().enumerate() {
+            state.channels.insert(
+                id,
+                Channel {
+                    id,
+                    order: order as i32,
+                    parent: None,
+                    name: id.to_string(),
+                    topic: String::new(),
+                    lifetime: Lifetime::Permanent,
+                    locked: false,
+                    slots: None,
+                    profile: Profile::Voice,
+                    bitrate_kbps: 64,
+                    thresholds: Permissions::default(),
+                },
+            );
+        }
+        let mut ch = state.channels[&30].clone();
+        for (index, previous) in [(-1, 0), (0, 0), (1, 10), (2, 20), (99, 20)] {
+            ch.order = index;
+            assert_eq!(predecessor(&state, &ch), ChannelId(previous));
+        }
+        ch.parent = Some(10);
+        assert_eq!(predecessor(&state, &ch), ChannelId(0));
     }
 
     #[test]

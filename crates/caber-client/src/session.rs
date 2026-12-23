@@ -548,7 +548,7 @@ impl Session {
     }
     pub fn transmit(&mut self, route: Route, payload: &[u8]) -> Result<()> {
         match &mut self.backend {
-            Backend::TeamSpeak(ts) => ts.transmit(&mut self.state, payload),
+            Backend::TeamSpeak(ts) => ts.transmit(&mut self.state, route, payload),
             Backend::Caber(c) => {
                 let mtu = c
                     .conn

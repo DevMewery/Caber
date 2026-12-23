@@ -1,4 +1,4 @@
-use caber_client::session::State;
+use caber_client::{profile::Protocol, session::State};
 use caber_proto::{
     identity::Uid,
     packets::{
@@ -91,7 +91,11 @@ impl Admin {
                             ui.separator();
                             ui.horizontal_wrapped(|ui| {
                                 if ui
-                                    .button(if g.id == ADMIN { "View" } else { "Edit" })
+                                    .button(if s.protocol == Protocol::Caber && g.id == ADMIN {
+                                        "View"
+                                    } else {
+                                        "Edit"
+                                    })
                                     .clicked()
                                 {
                                     *editor = Some(Box::new(GroupForm::new(s, Some(g))));
@@ -253,7 +257,8 @@ impl ChannelForm {
             error(ui, "Channel list changed. Reopen settings.");
             return ui.button("Close").clicked();
         }
-        let lobby = c.id == LOBBY;
+        let ts3 = s.protocol == Protocol::TeamSpeak;
+        let lobby = !ts3 && c.id == LOBBY;
         let children = s.channels.values().any(|child| child.parent == Some(c.id));
         let occupied = s.members.values().any(|m| m.channel == c.id);
         ui.label("Name");
@@ -293,11 +298,21 @@ impl ChannelForm {
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut c.profile, Profile::Voice, "Voice");
             ui.radio_value(&mut c.profile, Profile::Music, "Music");
-            ui.add(
-                DragValue::new(&mut c.bitrate_kbps)
-                    .range(8..=510)
-                    .suffix(" kbps"),
-            );
+            if ts3 {
+                let mut quality = (c.bitrate_kbps.saturating_sub(16) / 8).min(10);
+                if ui
+                    .add(egui::Slider::new(&mut quality, 0..=10).text("Quality"))
+                    .changed()
+                {
+                    c.bitrate_kbps = 16 + quality * 8;
+                }
+            } else {
+                ui.add(
+                    DragValue::new(&mut c.bitrate_kbps)
+                        .range(8..=510)
+                        .suffix(" kbps"),
+                );
+            }
         });
         if !lobby {
             ui.horizontal(|ui| {
@@ -334,9 +349,11 @@ impl ChannelForm {
                 ui.add(egui::TextEdit::singleline(p).password(true));
             }
         }
-        ui.collapsing("Permission Thresholds", |ui| {
-            permissions(ui, &mut c.thresholds, false, lobby)
-        });
+        if !ts3 {
+            ui.collapsing("Permission Thresholds", |ui| {
+                permissions(ui, &mut c.thresholds, false, lobby)
+            });
+        }
         let parent = c.parent.and_then(|id| s.channels.get(&id));
         let spacer = ["[spacer", "[cspacer", "[lspacer", "[rspacer", "[*spacer"]
             .iter()
@@ -496,13 +513,20 @@ impl GroupForm {
     fn show(&mut self, ui: &mut Ui, s: &State, send: &mut dyn FnMut(ClientPacket)) -> bool {
         let id = self.group.id;
         let create = self.original.is_none();
+        let ts3 = s.protocol == Protocol::TeamSpeak;
+        let admin = !ts3 && id == ADMIN;
+        let guest = !ts3 && id == GUEST;
         if self.original.as_ref() != s.groups.get(&id) {
             error(ui, "Group changed on the server. Reopen it.");
             return ui.button("Back to list").clicked();
         }
-        ui.add_enabled_ui(id != ADMIN, |ui| {
+        ui.add_enabled_ui(!admin, |ui| {
             ui.label("Group name");
             ui.text_edit_singleline(&mut self.group.name);
+            if ts3 {
+                ui.small("Server group. Manage permissions and icons in TeamSpeak.");
+                return;
+            }
             ui.add_enabled_ui(create, |ui| {
                 ComboBox::from_label("Scope")
                     .selected_text(scope_name(s, &self.group.scope))
@@ -520,7 +544,7 @@ impl GroupForm {
             self.icon(ui);
             permissions(ui, &mut self.group.permissions, true, false);
         });
-        if !create && id != GUEST {
+        if !create && !guest {
             ui.collapsing("Online members · changes apply immediately", |ui| {
                 for member in s.members.values() {
                     let mut enabled = member.groups.contains(&id);
@@ -543,7 +567,7 @@ impl GroupForm {
         }
         let problem = if !valid_name(&self.group.name) {
             Some("Enter a name without control characters, up to 128 bytes.")
-        } else if id == GUEST && self.group.permissions.power(Permission::Join).is_none() {
+        } else if guest && self.group.permissions.power(Permission::Join).is_none() {
             Some("Guests must have the Join permission.")
         } else if matches!(self.group.scope,Scope::Channel(c) if !s.channels.contains_key(&c)) {
             Some("The selected channel was deleted.")
@@ -556,7 +580,7 @@ impl GroupForm {
         ui.separator();
         if ui
             .horizontal_wrapped(|ui| {
-                if id != ADMIN
+                if !admin
                     && ui
                         .add_enabled(
                             problem.is_none() && !self.deleting,
@@ -574,8 +598,8 @@ impl GroupForm {
             return true;
         }
         if !create
-            && id != ADMIN
-            && id != GUEST
+            && !admin
+            && !guest
             && confirm(
                 ui,
                 &mut self.deleting,
@@ -631,7 +655,7 @@ impl BanForm {
         form
     }
 
-    fn build(&self) -> Result<Ban, &'static str> {
+    fn build(&self, protocol: Protocol) -> Result<Ban, &'static str> {
         let uid = (!self.uid.trim().is_empty())
             .then(|| {
                 blake3::Hash::from_hex(self.uid.trim())
@@ -648,6 +672,9 @@ impl BanForm {
             })
             .transpose()?;
         let target = match (uid, ip) {
+            (Some(_), Some(_)) if protocol == Protocol::TeamSpeak => {
+                return Err("Create separate client and IP bans on TeamSpeak.");
+            }
             (Some(u), Some(ip)) => BanTarget::Both(u, ip),
             (Some(u), None) => BanTarget::User(u),
             (None, Some(ip)) => BanTarget::Ip(ip),
@@ -705,14 +732,18 @@ impl BanForm {
                     .desired_width(f32::INFINITY),
             );
             ui.add(egui::TextEdit::singleline(&mut self.ip).hint_text("IP address"));
-            ui.small("If both fields are filled, matching either UID or IP is sufficient.");
+            if s.protocol == Protocol::TeamSpeak {
+                ui.small("Select an online member or enter an IP address, not both.");
+            } else {
+                ui.small("If both fields are filled, matching either UID or IP is sufficient.");
+            }
             ui.add(egui::TextEdit::singleline(&mut self.reason).hint_text("Reason"));
             ui.horizontal_wrapped(|ui| {
                 ui.label("Duration from now");
                 ui.add(DragValue::new(&mut self.minutes).suffix(" min"));
                 ui.label("0 — permanent");
             });
-            match self.build() {
+            match self.build(s.protocol) {
                 Err(msg) => error(ui, msg),
                 Ok(ban) => {
                     if ui.button("Create ban").clicked() {
@@ -787,5 +818,29 @@ impl BanForm {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combined_ban_is_caber_only() {
+        let mut form = BanForm {
+            uid: Uid([1; 32]).to_string(),
+            ip: "192.0.2.1".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            form.build(Protocol::Caber).unwrap().target,
+            BanTarget::Both(..)
+        ));
+        assert!(form.build(Protocol::TeamSpeak).is_err());
+        form.uid.clear();
+        assert!(matches!(
+            form.build(Protocol::TeamSpeak).unwrap().target,
+            BanTarget::Ip(_)
+        ));
     }
 }

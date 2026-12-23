@@ -38,7 +38,7 @@ jobs:
       - name: Formatting and lint
         if: runner.os == 'Linux'
         run: |
-          shellcheck build.sh scripts/smoke.sh
+          shellcheck build.sh scripts/smoke.sh scripts/build-android.sh
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Workspace tests
@@ -114,29 +114,28 @@ jobs:
       - name: Android build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config clang libclang-dev
+          sudo apt-get install -y build-essential cmake pkg-config clang libclang-dev zip
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
       - name: Rust stable & Android target
         run: |
           rustup toolchain install stable --profile minimal
           rustup override set stable
           rustup target add aarch64-linux-android
-          cargo install cargo-apk --locked
-      - name: Build Android APK
+          cargo install cargo-ndk --locked
+      - name: Build aligned Android APK
         run: |
-          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$ANDROID_NDK_LATEST_HOME}"
-          export PATH="$ANDROID_SDK_ROOT/build-tools/$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -n 1):$PATH"
-          keytool -genkeypair -v -keystore crates/caber-android/caber-release.keystore \
-            -alias caber -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass caber-android-release -keypass caber-android-release \
-            -dname "CN=Caber, OU=Caber, O=DevMewery, L=Internet, S=Net, C=US"
-          cargo apk build --release -p caber-android --lib
-          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
-          mkdir -p dist
-          apk=$(find target/release/apk -name "*.apk" | head -n 1)
-          test -n "$apk"
-          cp "$apk" "dist/Caber-${version}-android-arm64.apk"
-          (cd dist && sha256sum "Caber-${version}-android-arm64.apk" > "Caber-${version}-android-arm64.apk.sha256" && sha256sum -c "Caber-${version}-android-arm64.apk.sha256")
+          ./scripts/build-android.sh
+          unzip -p dist/*-unsigned.apk lib/arm64-v8a/libcaber_android.so > "$RUNNER_TEMP/caber.so"
+          readelf -lW "$RUNNER_TEMP/caber.so" | awk '
+            $1 == "LOAD" { found=1; if ($NF !~ /^0x(4000|8000|10000)$/) bad=1 }
+            END { exit (!found || bad) }'
+      - name: Sign and verify release certificate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CABER_ANDROID_KEYSTORE: ${{ secrets.CABER_ANDROID_KEYSTORE }}
+          CABER_ANDROID_PASSWORD: ${{ secrets.CABER_ANDROID_PASSWORD }}
+        run: ./scripts/build-android.sh --sign
       - uses: actions/upload-artifact@v4
         with:
           name: Caber-Android-arm64

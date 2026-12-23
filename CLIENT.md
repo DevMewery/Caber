@@ -174,3 +174,22 @@ cargo test --locked -p caber-client --test live
 The live tests spin up a server on loopback with a random port and verify login,
 login rejection, private chat, channel and whisper voice with real Opus, file
 transfers, kicks, dual tabs, server restart, and UID release.
+## Android 0.1.1
+
+The APK is for ARM64 devices running Android 8 or later. Version 0.1.0 used a
+temporary signing key. Before uninstalling it, record your bookmarks and
+arrange to recover server privileges: uninstalling clears local identities
+and settings. Install 0.1.1 once; future releases use the same signing key.
+
+Allow microphone access for two-way voice. With permission denied you can
+still listen and chat. Tap **Enable microphone** to retry or open Android
+settings. Audio stops when the activity pauses. Return to the app to resume.
+Hold **PTT** on Channels to speak. On Chat, tap the message field and use
+**Send** in the system editor to post to the current channel.
+
+## TeamSpeak 3 administration
+
+The desktop client supports channel edits and subscriptions, talk grants,
+server group creation, renaming, deletion and online membership changes,
+timed bans, ban listing and removal. The server enforces your TS3 permissions.
+Use TeamSpeak to edit native group powers, icons and channel permissions.

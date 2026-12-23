@@ -8,7 +8,7 @@
 ![Rust](https://img.shields.io/badge/Rust-2024-333642?style=flat-square&logo=rust)
 ![Platforms](https://img.shields.io/badge/Windows%20%7C%20Linux-x86__64-2772c2?style=flat-square)
 ![Voice](https://img.shields.io/badge/Opus-QUIC-5ea88a?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.1.0-333642?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.1.1-333642?style=flat-square)
 
 [Quick Start](#quick-start) · [Linux VPS Server](#linux-vps-server) · [Building from Source](#building-from-source) · [Benchmarks](PERFORMANCE.md)
 
@@ -187,9 +187,38 @@ Desktop Linux builds use `target/x86_64-unknown-linux-gnu/release`, and VPS buil
 use `target/vps/x86_64-unknown-linux-gnu/release`. Targets are passed explicitly
 so user Cargo settings do not alter archive contents.
 
+### Android arm64-v8a
+
+On Linux, install stable Rust, JDK 17, Android SDK command-line tools, `zip`,
+CMake, Clang, libclang, pkg-config and build-essential. Set `ANDROID_HOME` to
+the SDK directory and put `sdkmanager` on `PATH`. From the project root:
+
+```bash
+sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+rustup target add aarch64-linux-android
+cargo install cargo-ndk --locked
+./scripts/build-android.sh
+```
+
+The script builds Rust and the Java activity for Android 8.0+ (API 26), then
+writes a 16 KB-aligned `dist/Caber-<version>-android-arm64-unsigned.apk` and
+its SHA-256 checksum. For local testing, sign a copy with your own debug key:
+
+```bash
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks ~/.android/debug.keystore \
+  --out dist/Caber-debug.apk dist/Caber-0.1.1-android-arm64-unsigned.apk
+```
+
+Only pushes to `main` produce release-signed APKs in CI. The signing step uses
+`CABER_ANDROID_KEYSTORE` (base64 PKCS12, alias `caber`) and `CABER_ANDROID_PASSWORD`
+and verifies the signing certificate SHA-256:
+`7b608ed6e1500753d7a76ee3f9a48a1bb3aa9861442c652c50210b1292175bc6`.
+The 0.1.0 APK used a different key. Back up your data and uninstall it before
+installing the new release.
+
 ### Archives
 
-All build scripts place a ZIP archive and a `*.zip.sha256` checksum file in `dist/`.
+The commands below place a ZIP archive and a `*.zip.sha256` checksum file in `dist/`.
 Archives are named `Caber-<version>-<variant>.zip`, taking the version from
 `[workspace.package]` in `Cargo.toml`.
 
@@ -212,9 +241,9 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked --no-default-features -p caber-server -p caber-server-manager
-./scripts/smoke.sh linux dist/Caber-0.1.0-linux-x64.zip
-./scripts/smoke.sh vps dist/Caber-0.1.0-vps-linux-x64.zip
-./scripts/smoke.sh server dist/Caber-0.1.0-server-linux-x64.zip
+./scripts/smoke.sh linux dist/Caber-0.1.1-linux-x64.zip
+./scripts/smoke.sh vps dist/Caber-0.1.1-vps-linux-x64.zip
+./scripts/smoke.sh server dist/Caber-0.1.1-server-linux-x64.zip
 ```
 
 Build the corresponding archives before running smoke tests. `smoke.sh` verifies
@@ -224,7 +253,7 @@ export, Stop, import, and restart; for desktop Linux, it also tests client login
 with certificate verification and bookmark saving. Tests do not require a microphone.
 
 [GitHub Actions](.github/workflows/ci.yml) runs on push, pull request, and manual
-dispatch. Jobs build Linux, Windows MSVC, and headless Linux, verify server build
+dispatch. Jobs build Linux, Windows MSVC, Android and headless Linux, verify server build
 dependencies, and upload archives with checksums to **Actions → Artifacts**.
 
 ## Architecture

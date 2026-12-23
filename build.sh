@@ -82,7 +82,8 @@ archive=Caber-$version-$platform.zip
 if [[ $mode == source ]]; then
     # Include build inputs, never a developer's target/, local keys or server profiles.
     inputs=(.cargo/config.toml .gitignore .gitattributes Cargo.toml Cargo.lock
-        build.sh build.ps1 .github/workflows/ci.yml scripts/smoke.sh "${docs[@]}"
+        build.sh build.ps1 .github/workflows/ci.yml scripts/{smoke,build-android}.sh "${docs[@]}"
+        crates/caber-android/{AndroidManifest.xml,CaberActivity.java}
         vendor/pulseaudio/{README,LICENSE}.md)
     find crates vendor/pulseaudio/src -type f \( -name '*.rs' -o -name Cargo.toml \) -print0 > "$stage/inputs"
     inputs+=(vendor/pulseaudio/Cargo.toml)
