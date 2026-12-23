@@ -1,13 +1,16 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["vendor/pulseaudio"]
+exclude = ["vendor/pulseaudio", "vendor/tsclientlib"]
 resolver = "3"
 
 [patch.crates-io]
 pulseaudio = { path = "vendor/pulseaudio" }
 
+[patch."https://github.com/ReSpeak/tsclientlib.git"]
+tsclientlib = { path = "vendor/tsclientlib" }
+
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 rust-version = "1.85"
 
