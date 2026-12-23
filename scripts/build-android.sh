@@ -38,8 +38,9 @@ if [[ ${1:-} == --sign ]]; then
 elif (( $# == 0 )); then
     apk=$unsigned
     export ANDROID_NDK_HOME="$sdk/ndk/28.2.13676358"
+    export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-    cargo ndk -t arm64-v8a -p "$min" -o "$stage/lib" build --locked --release -p caber-android --lib
+    cargo ndk -t arm64-v8a --platform "$min" -o "$stage/lib" build --locked --release --package caber-android --lib
     native=lib/arm64-v8a/libcaber_android.so
     mkdir "$stage/classes"
     javac --release 8 -classpath "$jar" -d "$stage/classes" "$src/CaberActivity.java"
