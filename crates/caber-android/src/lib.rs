@@ -352,6 +352,11 @@ async fn backend_loop(
             }
             _ = clock.tick(), if running_audio.is_some() && hub.active.is_some() => {
                 let _ = hub.tick();
+                if let Some(session) = hub.active.and_then(|id| hub.sessions.get(&id)) {
+                    changed = snap.speaking.iter().any(|id| {
+                        session.state.speakers.get(id).is_none_or(|t| t.elapsed() >= Duration::from_millis(250))
+                    });
+                }
             }
             res = hub.next() => {
                 changed = true;
@@ -370,6 +375,11 @@ async fn backend_loop(
                         } else {
                             message
                         };
+                    }
+                    Ok((_, Update::Activity(Event::Voice(header, _, _)))) => {
+                        // Hub has already queued the Opus frame. Only redraw when
+                        // the speaker indicator changes, not for each 20 ms packet.
+                        changed = lifecycle != 0 && !snap.speaking.contains(&header.sender);
                     }
                     Ok((_, Update::Activity(Event::Packet(p)))) => {
                         match p {

@@ -9,6 +9,14 @@ dev.mewery.caber` reported 76,368 KiB PSS and 153,592 KiB RSS. Ten one-second
 The emulator includes translation and software graphics costs. These figures
 do not estimate physical phone battery use or native ARM64 memory consumption.
 
+The native x86_64 0.1.1 candidate `a9ab288` connected to a local Caber
+server at `10.0.2.2:19237`. Listen-only chat used 39,941 KiB PSS. With
+microphone permission, AAudio input and output started successfully and
+PTT used 46,683 KiB PSS. While receiving a 617 Hz test tone from a Linux
+peer, `top` reported 88–91% of one core over five intervals, versus 3% at
+connected idle. The release therefore updates speaker indicators on state
+changes rather than redrawing the entire window for every Opus frame.
+
 ## Published v0.1.0 — connected GUI and server
 
 Both binaries came from [Caber-0.1.0-linux-x64.zip](https://github.com/DevMewery/Caber/releases/download/v0.1.0/Caber-0.1.0-linux-x64.zip).
