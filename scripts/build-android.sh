@@ -14,7 +14,12 @@ version=$(awk -F '"' '/^\[workspace.package\]/{pkg=1; next} /^\[/{pkg=0}
 IFS=. read -r major minor patch <<< "$version"
 (( major < 256 && minor < 256 && patch < 256 )) || exit 1
 code=$((0x01000000 + (major << 16) + (minor << 8) + patch))
-base=Caber-$version-android-arm64
+case ${CABER_ABI:-arm64-v8a} in
+    arm64-v8a) abi=arm64-v8a; arch=arm64 ;;
+    x86_64) abi=x86_64; arch=x64 ;;
+    *) exit 1 ;;
+esac
+base=Caber-$version-android-$arch
 unsigned=$base-unsigned.apk
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/.android.XXXXXXXX")
@@ -40,8 +45,9 @@ elif (( $# == 0 )); then
     export ANDROID_NDK_HOME="$sdk/ndk/28.2.13676358"
     export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-    cargo ndk -t arm64-v8a --platform "$min" -o "$stage/lib" build --locked --release --package caber-android --lib
-    native=lib/arm64-v8a/libcaber_android.so
+    export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="$CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS"
+    cargo ndk -t "$abi" --platform "$min" -o "$stage/lib" build --locked --release --package caber-android --lib
+    native=lib/$abi/libcaber_android.so
     mkdir "$stage/classes"
     javac --release 8 -classpath "$jar" -d "$stage/classes" "$src/CaberActivity.java"
     "$tools/d8" --release --min-api "$min" --lib "$jar" --output "$stage" \

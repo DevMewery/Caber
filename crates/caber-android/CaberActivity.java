@@ -79,7 +79,10 @@ public final class CaberActivity extends NativeActivity {
                         (d, which) -> edited(field, input.getText().toString(), chat))
                     .setNegativeButton(android.R.string.cancel, null).create();
             input.setOnEditorActionListener((view, action, event) -> {
-                if (action != EditorInfo.IME_ACTION_SEND && action != EditorInfo.IME_ACTION_DONE) return false;
+                if (action == EditorInfo.IME_NULL && event != null) {
+                    if (event.getKeyCode() != android.view.KeyEvent.KEYCODE_ENTER) return false;
+                    if (event.getAction() != android.view.KeyEvent.ACTION_DOWN) return true;
+                } else if (action != EditorInfo.IME_ACTION_SEND && action != EditorInfo.IME_ACTION_DONE) return false;
                 edited(field, input.getText().toString(), chat);
                 dialog.dismiss();
                 return true;

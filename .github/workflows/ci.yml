@@ -106,7 +106,17 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: Android APK (arm64-v8a)
+    name: Android APK (${{ matrix.abi }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: x86_64
+            target: x86_64-linux-android
+    env:
+      CABER_ABI: ${{ matrix.abi }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -121,12 +131,12 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup override set stable
-          rustup target add aarch64-linux-android
+          rustup target add "${{ matrix.target }}"
           cargo install cargo-ndk --locked
       - name: Build aligned Android APK
         run: |
           ./scripts/build-android.sh
-          unzip -p dist/*-unsigned.apk lib/arm64-v8a/libcaber_android.so > "$RUNNER_TEMP/caber.so"
+          unzip -p dist/*-unsigned.apk "lib/$CABER_ABI/libcaber_android.so" > "$RUNNER_TEMP/caber.so"
           readelf -lW "$RUNNER_TEMP/caber.so" | awk '
             $1 == "LOAD" { found=1; if ($NF !~ /^0x(4000|8000|10000)$/) bad=1 }
             END { exit (!found || bad) }'
@@ -138,7 +148,7 @@ jobs:
         run: ./scripts/build-android.sh --sign
       - uses: actions/upload-artifact@v4
         with:
-          name: Caber-Android-arm64
+          name: Caber-Android-${{ matrix.abi }}
           path: |
             dist/*.apk
             dist/*.apk.sha256

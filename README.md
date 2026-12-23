@@ -187,7 +187,11 @@ Desktop Linux builds use `target/x86_64-unknown-linux-gnu/release`, and VPS buil
 use `target/vps/x86_64-unknown-linux-gnu/release`. Targets are passed explicitly
 so user Cargo settings do not alter archive contents.
 
-### Android arm64-v8a
+### Android arm64-v8a and x86_64
+
+Use the ARM64 APK on modern phones. On x86_64 emulators use the native
+`android-x64.apk` instead of ARM translation. To build it locally, install
+`rustup target add x86_64-linux-android` and set `CABER_ABI=x86_64`.
 
 On Linux, install stable Rust, JDK 17, Android SDK command-line tools, `zip`,
 CMake, Clang, libclang, pkg-config and build-essential. Set `ANDROID_HOME` to

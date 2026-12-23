@@ -176,7 +176,7 @@ login rejection, private chat, channel and whisper voice with real Opus, file
 transfers, kicks, dual tabs, server restart, and UID release.
 ## Android 0.1.1
 
-The APK is for ARM64 devices running Android 8 or later. Version 0.1.0 used a
+Choose ARM64 for phones or x64 for x86_64 emulators (Android 8+). Version 0.1.0 used a
 temporary signing key. Before uninstalling it, record your bookmarks and
 arrange to recover server privileges: uninstalling clears local identities
 and settings. Install 0.1.1 once; future releases use the same signing key.
