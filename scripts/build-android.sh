@@ -52,9 +52,10 @@ elif (( $# == 0 )); then
     javac --release 8 -classpath "$jar" -d "$stage/classes" "$src/CaberActivity.java"
     "$tools/d8" --release --min-api "$min" --lib "$jar" --output "$stage" \
         "$stage"/classes/dev/mewery/caber/*.class
+    "$tools/aapt2" compile --dir "$src/res" -o "$stage/res.zip"
     "$tools/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" \
         --min-sdk-version "$min" --target-sdk-version 34 --version-code "$code" \
-        --version-name "$version" -o "$stage/base.apk"
+        --version-name "$version" -o "$stage/base.apk" "$stage/res.zip"
     (cd "$stage" && zip -0qX -MM base.apk classes.dex "$native")
     "$tools/zipalign" -P 16 4 "$stage/base.apk" "$stage/$apk"
 else

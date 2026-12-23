@@ -672,21 +672,31 @@ impl TeamSpeakBackend {
                     .map_err(|e| anyhow!("TeamSpeak rename failed: {e}"))?;
             }
             C::Message(chat, text) => {
-                let target = match chat {
-                    Chat::Server => MessageTarget::Server,
+                let (target, target_client_id) = match chat {
+                    Chat::Server => (TextMessageTargetMode::Server, Some(ClientId(0))),
                     Chat::Channel(room) => {
                         ensure!(
                             state.me().is_some_and(|m| m.channel == room),
                             "Different channel"
                         );
-                        MessageTarget::Channel
+                        (
+                            TextMessageTargetMode::Channel,
+                            Some(ClientId(u16::try_from(room).unwrap_or(0))),
+                        )
                     }
-                    Chat::Private(peer) => MessageTarget::Client(ClientId(peer.try_into()?)),
+                    Chat::Private(peer) => (
+                        TextMessageTargetMode::Client,
+                        Some(ClientId(peer.try_into()?)),
+                    ),
                 };
-                ts_state
-                    .send_message(target, &text)
-                    .send_with_result(&mut self.con)
-                    .map_err(|e| anyhow!("TeamSpeak send message failed: {e}"))?;
+                c2s::OutSendTextMessagePart {
+                    target,
+                    target_client_id,
+                    message: Cow::Borrowed(&text),
+                }
+                .to_packet()
+                .send_with_result(&mut self.con)
+                .map_err(|e| anyhow!("TeamSpeak send message failed: {e}"))?;
             }
             C::Poke(target, text) => {
                 let cl = ts_state
@@ -1220,7 +1230,14 @@ impl TeamSpeakBackend {
                     ))));
                 }
                 Ok(StreamItem::MessageResult(_, Err(e))) => {
-                    return Ok(Event::Packet(S::Log(format!("TeamSpeak error: {e}"))));
+                    let msg = format!("TeamSpeak error: {e}");
+                    self.queue.push_back(Event::Packet(S::Message {
+                        sender: 0,
+                        chat: Chat::Server,
+                        text: format!("[{msg}]"),
+                        unix_ms: now_unix_ms(),
+                    }));
+                    return Ok(Event::Packet(S::Log(msg)));
                 }
                 Ok(_) => {}
                 Err(e) => {

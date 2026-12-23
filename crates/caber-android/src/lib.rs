@@ -156,6 +156,7 @@ struct Snapshot {
     audio_ready: bool,
     microphone: bool,
     audio_error: String,
+    command_error: String,
     banner: String,
     pin_prompt: Option<String>,
     logs: VecDeque<String>,
@@ -340,7 +341,7 @@ async fn backend_loop(
     let mut running_audio: Option<RunningAudio> = None;
     let mut active_id: Option<u64> = None;
     let mut snap = Snapshot::default();
-    let mut clock = tokio::time::interval(Duration::from_millis(15));
+    let mut clock = tokio::time::interval(Duration::from_millis(10));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let mut lifecycle = 0;
@@ -381,9 +382,19 @@ async fn backend_loop(
                         snap.banner = "Disconnected".into();
                     }
                     Cmd::Packet(p) => {
-                        if let Ok(s) = hub.current() {
-                            if let Err(e) = s.command(p) {
-                                push_log(&mut snap, format!("Error: {e:#}"));
+                        snap.command_error.clear();
+                        match hub.current() {
+                            Ok(s) => {
+                                if let Err(e) = s.command(p) {
+                                    let msg = format!("Error: {e:#}");
+                                    snap.command_error = msg.clone();
+                                    push_log(&mut snap, msg);
+                                }
+                            }
+                            Err(e) => {
+                                let msg = format!("Error: {e:#}");
+                                snap.command_error = msg.clone();
+                                push_log(&mut snap, msg);
                             }
                         }
                     }
@@ -449,9 +460,18 @@ async fn backend_loop(
                     }
                     Ok((_, Update::Activity(Event::Packet(p)))) => {
                         match p {
-                            S::Log(s) => push_log(&mut snap, s),
+                            S::Log(s) => {
+                                if s.contains("error") || s.contains("Error") {
+                                    snap.command_error = s.clone();
+                                }
+                                push_log(&mut snap, s);
+                            }
                             S::Poke(who, text) => push_log(&mut snap, format!("Poke #{who}: {text}")),
-                            S::Rejected(f) => push_log(&mut snap, format!("Rejected: {f:?}")),
+                            S::Rejected(f) => {
+                                let msg = format!("Rejected: {f:?}");
+                                snap.command_error = msg.clone();
+                                push_log(&mut snap, msg);
+                            }
                             _ => {}
                         }
                     }
@@ -486,6 +506,7 @@ async fn backend_loop(
                             m.controls.capture.muted =
                                 !capture || hub.status.muted || hub.status.away;
                             m.controls.deafen = hub.status.deafened;
+                            let _ = m.release();
                             running_audio = Some(r);
                             hub.media = Some(m);
                             snap.audio_ready = true;
@@ -609,6 +630,9 @@ impl eframe::App for MobileApp {
         let primary_fill = rgb(p.primary);
 
         let total_msgs = snap.state.as_ref().map_or(0, |s| s.message_count);
+        if snap.state.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
         if self.page == Page::Chat {
             self.last_seen_msg = total_msgs;
         }
@@ -729,6 +753,12 @@ impl eframe::App for MobileApp {
                 if !snap.audio_error.is_empty() {
                     m_card(ui, &p, |ui| {
                         ui.colored_label(red, &snap.audio_error);
+                    });
+                    ui.add_space(6.);
+                }
+                if !snap.command_error.is_empty() {
+                    m_card(ui, &p, |ui| {
+                        ui.colored_label(red, &snap.command_error);
                     });
                     ui.add_space(6.);
                 }

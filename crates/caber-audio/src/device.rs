@@ -245,7 +245,8 @@ fn negotiate<T>(
         {
             return Ok(None);
         }
-        // Request ~3 ms. Some backends accept only their default quantum.
+        // Request ~3 ms on desktop; on Android let AAudio choose its native burst size
+        // first to avoid hardware burst mismatches and crackling.
         let target = (rate / 333).max(1);
         let frames = match *candidate.buffer_size() {
             SupportedBufferSize::Range { min, max } if max >= min && max > 0 => {
@@ -253,7 +254,12 @@ fn negotiate<T>(
             }
             _ => target,
         };
-        for size in [BufferSize::Fixed(frames), BufferSize::Default] {
+        let sizes = if cfg!(target_os = "android") {
+            [BufferSize::Default, BufferSize::Fixed(frames)]
+        } else {
+            [BufferSize::Fixed(frames), BufferSize::Default]
+        };
+        for size in sizes {
             config.buffer_size = size;
             match start(config, candidate.sample_format()) {
                 Ok(stream) => return Ok(Some((stream, rate))),
@@ -300,6 +306,9 @@ fn negotiate<T>(
 
 // Capacity is headroom, not a prefill target. Recreate rings on each build
 // attempt because CPAL takes ownership of the callback even on failure.
+#[cfg(target_os = "android")]
+const RING_FRAMES: usize = 16384;
+#[cfg(not(target_os = "android"))]
 const RING_FRAMES: usize = 8192;
 
 fn count_errors(stats: &Arc<StreamStats>) -> impl FnMut(Error) + Send + 'static {

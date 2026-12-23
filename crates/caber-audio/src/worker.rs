@@ -233,7 +233,13 @@ impl Pump {
         let native_in = NonZeroU32::new(input_rate).ok_or(StartError::Rate)?;
         let native_out = NonZeroU32::new(output_rate).ok_or(StartError::Rate)?;
         let rate = NonZeroU32::new(SAMPLE_RATE).ok_or(StartError::Rate)?;
-        let low_water = (output_rate / 100) as usize;
+        // On Android, give the output ring 40 ms of headroom to absorb mobile CPU
+        // frequency scaling and AAudio callback jitter without underrunning.
+        let low_water = if cfg!(target_os = "android") {
+            (output_rate / 25) as usize
+        } else {
+            (output_rate / 100) as usize
+        };
         if output.buffer().capacity() < low_water + output_rate.div_ceil(50) as usize {
             return Err(StartError::Rate);
         }
@@ -270,17 +276,27 @@ impl Pump {
     }
 
     fn run(mut self) {
+        let sleep = if cfg!(target_os = "android") {
+            Duration::from_millis(2)
+        } else {
+            Duration::from_millis(4)
+        };
         while !self.shared.stop.load(Ordering::Acquire) && !self.events.is_abandoned() {
             self.tick(Instant::now());
-            thread::park_timeout(Duration::from_millis(4));
+            thread::park_timeout(sleep);
         }
     }
 
     fn tick(&mut self, now: Instant) {
+        let stale = if cfg!(target_os = "android") {
+            Duration::from_millis(150)
+        } else {
+            Duration::from_millis(75)
+        };
         if self
             .last_tick
             .replace(now)
-            .is_some_and(|t| now.saturating_duration_since(t) > Duration::from_millis(75))
+            .is_some_and(|t| now.saturating_duration_since(t) > stale)
         {
             self.discard_input();
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
