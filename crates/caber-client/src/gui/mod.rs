@@ -14,9 +14,11 @@ use caber_client::{
     session::State,
 };
 use caber_proto::identity::Identity;
-use eframe::egui::{self, Color32 as Color, RichText as Text, Ui, ViewportCommand as Window};
+use eframe::egui::{
+    self, Color32 as Color, CornerRadius, RichText as Text, Stroke, Ui, ViewportCommand as Window,
+};
 use egui_phosphor::regular as icon;
-use settings::Settings;
+use settings::{Settings, SettingsTab};
 use std::{
     collections::{BTreeMap, VecDeque},
     fs,
@@ -42,18 +44,28 @@ fn apply_theme(ctx: &egui::Context, p: &ThemePalette) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = rgb(p.panel);
     v.window_fill = rgb(p.panel);
+    v.window_corner_radius = CornerRadius::same(10);
+    v.window_stroke = Stroke::new(1.0_f32, rgb(p.border));
+    v.menu_corner_radius = CornerRadius::same(8);
     v.extreme_bg_color = rgb(p.bg);
     v.faint_bg_color = rgb(p.faint_bg);
     v.selection.bg_fill = rgb(p.selection);
-    v.selection.stroke = egui::Stroke::new(1_f32, Color::WHITE);
+    v.selection.stroke = Stroke::new(1.0_f32, rgb(p.mint));
     v.hyperlink_color = rgb(p.mint);
-    v.widgets.noninteractive.bg_stroke.color = rgb(p.border);
+    v.widgets.noninteractive.corner_radius = CornerRadius::same(6);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, rgb(p.border));
     v.widgets.noninteractive.fg_stroke.color = rgb(p.ink);
+    v.widgets.inactive.corner_radius = CornerRadius::same(6);
     v.widgets.inactive.fg_stroke.color = rgb(p.ink);
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1_f32, rgb(p.mint));
     v.widgets.inactive.weak_bg_fill = rgb(p.btn_inactive);
+    v.widgets.inactive.bg_fill = rgb(p.btn_inactive);
+    v.widgets.hovered.corner_radius = CornerRadius::same(6);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, rgb(p.mint));
     v.widgets.hovered.weak_bg_fill = rgb(p.btn_hovered);
+    v.widgets.hovered.bg_fill = rgb(p.btn_hovered);
+    v.widgets.active.corner_radius = CornerRadius::same(6);
     v.widgets.active.weak_bg_fill = rgb(p.btn_active);
+    v.widgets.active.bg_fill = rgb(p.btn_active);
     ctx.set_visuals(v);
 }
 
@@ -63,25 +75,82 @@ fn theme(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
     apply_theme(ctx, &ThemePalette::default());
     ctx.style_mut(|s| {
-        s.spacing.window_margin = egui::Margin::same(12);
-        s.spacing.item_spacing = egui::vec2(8., 4.);
-        s.spacing.button_padding = egui::vec2(8., 4.);
-        s.spacing.interact_size.y = 24.;
+        s.spacing.window_margin = egui::Margin::same(14);
+        s.spacing.item_spacing = egui::vec2(8., 6.);
+        s.spacing.button_padding = egui::vec2(10., 5.);
+        s.spacing.interact_size.y = 26.;
         s.text_styles
             .insert(egui::TextStyle::Small, egui::FontId::proportional(12.));
         s.animation_time = 0.08;
     });
 }
+fn card<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let v = ui.visuals();
+    egui::Frame::NONE
+        .fill(v.faint_bg_color)
+        .stroke(Stroke::new(
+            1.0_f32,
+            v.widgets.noninteractive.bg_stroke.color,
+        ))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, add_contents)
+        .inner
+}
+fn pill_tab(ui: &mut Ui, selected: bool, label: &str) -> egui::Response {
+    let fill = if selected {
+        Color::from_rgb(30, 74, 112)
+    } else {
+        Color::from_rgb(20, 32, 46)
+    };
+    let stroke = if selected {
+        Stroke::new(1.0_f32, MINT)
+    } else {
+        Stroke::new(1.0_f32, Color::from_rgb(36, 56, 72))
+    };
+    let text = if selected {
+        Text::new(label).color(Color::WHITE).strong()
+    } else {
+        Text::new(label).color(DIM)
+    };
+    ui.add(
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(6)),
+    )
+}
+fn badge(ui: &mut Ui, label: &str, color: Color) {
+    egui::Frame::NONE
+        .fill(Color::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            34,
+        ))
+        .stroke(Stroke::new(
+            1.0_f32,
+            Color::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 110),
+        ))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(Text::new(label).size(11.5).color(color).strong());
+        });
+}
 fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(4.);
+    ui.add_space(6.);
     ui.separator();
     ui.add_space(4.);
-    ui.label(Text::new(title).size(15.).strong());
+    ui.label(Text::new(title).size(14.5).strong().color(MINT));
 }
 fn primary(ui: &mut Ui, label: &str) -> bool {
     ui.add(
         egui::Button::new(Text::new(label).color(Color::WHITE).strong())
-            .fill(Color::from_rgb(39, 114, 194)),
+            .fill(Color::from_rgb(39, 114, 194))
+            .stroke(Stroke::new(1.0_f32, ACCENT))
+            .corner_radius(CornerRadius::same(6))
+            .min_size(egui::vec2(0., 30.)),
     )
     .clicked()
 }
@@ -732,6 +801,11 @@ impl App {
                 let cur_lang = self.i18n.current.clone();
                 ui.menu_button(lbl_set, |ui| {
                     if menu(ui, self.i18n.t("Audio & Keys…")) {
+                        self.settings.tab = SettingsTab::Audio;
+                        self.configure = true;
+                    }
+                    if menu(ui, "Fast Keybinds…") {
+                        self.settings.tab = SettingsTab::Hotkeys;
                         self.configure = true;
                     }
                     if menu(ui, self.i18n.t("Identity…")) {
@@ -795,13 +869,14 @@ impl App {
                 } else {
                     format!("Away · {}", self.settings.away_key)
                 };
-                for (glyph, hint, off, cmd) in [
+                for (glyph, label, hint, off, cmd) in [
                     (
                         if st.muted {
                             icon::MICROPHONE_SLASH
                         } else {
                             icon::MICROPHONE
                         },
+                        if st.muted { "Muted" } else { "Mic" },
                         mute_hint.as_str(),
                         st.muted,
                         Cmd::Action(Action::Mute),
@@ -812,24 +887,65 @@ impl App {
                         } else {
                             icon::HEADPHONES
                         },
+                        if st.deafened { "Deaf" } else { "Sound" },
                         deafen_hint.as_str(),
                         st.deafened,
                         Cmd::Action(Action::Deafen),
                     ),
-                    (icon::MOON, away_hint.as_str(), st.away, Cmd::Away),
+                    (icon::MOON, "Away", away_hint.as_str(), st.away, Cmd::Away),
                 ] {
-                    if tool(ui, glyph, hint, if off { RED } else { Color::WHITE }).clicked() {
+                    let fill = if off {
+                        Color::from_rgba_unmultiplied(RED.r(), RED.g(), RED.b(), 36)
+                    } else {
+                        Color::from_rgb(24, 38, 54)
+                    };
+                    let stroke = if off {
+                        Stroke::new(1.0_f32, RED)
+                    } else {
+                        Stroke::new(1.0_f32, Color::from_rgb(42, 66, 86))
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                Text::new(format!("{glyph}  {label}"))
+                                    .color(if off { RED } else { INK })
+                                    .size(13.5),
+                            )
+                            .fill(fill)
+                            .stroke(stroke)
+                            .corner_radius(CornerRadius::same(6)),
+                        )
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
                         self.send(cmd);
                     }
                 }
+                let ptt_fill = if live.ptt {
+                    Color::from_rgb(42, 138, 102)
+                } else {
+                    Color::from_rgb(27, 50, 74)
+                };
+                let ptt_stroke = if live.ptt {
+                    Stroke::new(1.0_f32, GREEN)
+                } else {
+                    Stroke::new(1.0_f32, ACCENT)
+                };
                 let down = ui
                     .add_enabled(
                         live.active == Some(id) && live.metrics.is_some(),
-                        egui::Button::new(if live.ptt {
-                            "Speaking…"
-                        } else {
-                            self.ptt_label.as_str()
-                        }),
+                        egui::Button::new(
+                            Text::new(if live.ptt {
+                                format!("{}  Speaking…", icon::WAVEFORM)
+                            } else {
+                                format!("{}  {}", icon::WAVEFORM, self.ptt_label)
+                            })
+                            .color(Color::WHITE)
+                            .strong(),
+                        )
+                        .fill(ptt_fill)
+                        .stroke(ptt_stroke)
+                        .corner_radius(CornerRadius::same(6)),
                     )
                     .is_pointer_button_down_on()
                     && ui.input(|i| i.focused);
@@ -846,6 +962,11 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if tool(ui, icon::GEAR, "Audio settings", DIM).clicked() {
+                        self.settings.tab = SettingsTab::Audio;
+                        self.configure = true;
+                    }
+                    if tool(ui, icon::KEYBOARD, "Fast Keybinds", MINT).clicked() {
+                        self.settings.tab = SettingsTab::Hotkeys;
                         self.configure = true;
                     }
                     if self.tray && tool(ui, icon::TRAY, "Minimize to tray", DIM).clicked() {
@@ -970,35 +1091,76 @@ impl App {
                                 self.close(self.selected);
                             }
                         } else {
-                            ui.label(Text::new(icon::WAVEFORM).size(44.).color(ACCENT));
-                            ui.label(Text::new("Caber").size(26.).strong());
-                            ui.add_space(4.);
-                            ui.colored_label(DIM, "Enter a server address or select a bookmark");
-                            ui.add_space(16.);
-                            if primary(ui, "Connect to Server    Ctrl+K") {
-                                self.login = Some(Login::default());
-                            }
-                            ui.add_space(16.);
-                            if !self.prefs.servers.is_empty() {
-                                ui.colored_label(DIM, "Bookmarks");
-                            }
-                            for (name, b) in &self.prefs.servers {
-                                if ui
-                                    .button(format!(
-                                        "{}   {name}{}",
-                                        icon::BOOKMARK,
-                                        if name == &b.address {
-                                            String::new()
-                                        } else {
-                                            format!("   ·   {}", b.address)
+                            card(ui, |ui| {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(6.);
+                                    ui.label(Text::new(icon::WAVEFORM).size(48.).color(MINT));
+                                    ui.label(Text::new("Caber").size(28.).strong().color(INK));
+                                    ui.add_space(4.);
+                                    ui.colored_label(
+                                        DIM,
+                                        "Encrypted self-hosted VoIP & TeamSpeak 3 client",
+                                    );
+                                    ui.add_space(16.);
+                                    ui.horizontal(|ui| {
+                                        if primary(
+                                            ui,
+                                            &format!(
+                                                "{}  Connect to Server   (Ctrl+K)",
+                                                icon::PLUG
+                                            ),
+                                        ) {
+                                            self.login = Some(Login::default());
                                         }
-                                    ))
-                                    .clicked()
-                                {
-                                    self.login = Some(Login {
-                                        server: b.clone(),
-                                        bookmark: name.clone(),
-                                        password: String::new(),
+                                        if ui
+                                            .button(format!("{}  Fast Keybinds", icon::KEYBOARD))
+                                            .clicked()
+                                        {
+                                            self.settings.tab = SettingsTab::Hotkeys;
+                                            self.configure = true;
+                                        }
+                                    });
+                                    ui.add_space(4.);
+                                });
+                            });
+                            if !self.prefs.servers.is_empty() {
+                                ui.add_space(16.);
+                                ui.label(
+                                    Text::new("Saved Bookmarks").size(14.).strong().color(MINT),
+                                );
+                                ui.add_space(6.);
+                                for (name, b) in &self.prefs.servers {
+                                    card(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            let (proto_lbl, proto_col) = match b.protocol {
+                                                caber_client::profile::Protocol::Caber => {
+                                                    ("Caber", ACCENT)
+                                                }
+                                                caber_client::profile::Protocol::TeamSpeak => {
+                                                    ("TS3", MINT)
+                                                }
+                                            };
+                                            badge(ui, proto_lbl, proto_col);
+                                            ui.label(Text::new(name).strong().color(INK));
+                                            if name != &b.address {
+                                                ui.colored_label(DIM, &b.address);
+                                            }
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui
+                                                        .button(format!("{}  Connect", icon::PLUG))
+                                                        .clicked()
+                                                    {
+                                                        self.login = Some(Login {
+                                                            server: b.clone(),
+                                                            bookmark: name.clone(),
+                                                            password: String::new(),
+                                                        });
+                                                    }
+                                                },
+                                            );
+                                        });
                                     });
                                 }
                             }
@@ -1020,7 +1182,9 @@ impl App {
             return;
         }
         let live = self.bridge.live.borrow().clone();
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
+        if !self.settings.is_capturing()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K))
+        {
             self.login = Some(Login::default());
         }
         self.toolbar(ctx, &live);
@@ -1094,6 +1258,12 @@ impl App {
         self.identities(ctx);
         self.mods_window(ctx);
         if self.settings.show(ctx, &mut self.configure, live.metrics) {
+            self.ptt_label =
+                if std::env::var_os("WAYLAND_DISPLAY").is_some() || self.settings.ptt.is_empty() {
+                    "Hold PTT".into()
+                } else {
+                    format!("Hold PTT · {}", self.settings.ptt)
+                };
             self.send(Cmd::Configure(Some(self.settings.clone())));
             let result = (|| -> Result<()> {
                 let temp = tempfile::NamedTempFile::new_in(&self.dir)?;

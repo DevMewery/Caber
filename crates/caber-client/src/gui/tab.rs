@@ -81,6 +81,15 @@ impl Prompt {
         }
     }
 }
+#[derive(Debug, Default, PartialEq, Eq, Clone)]
+enum ChatView {
+    #[default]
+    All,
+    Server,
+    Channel(u32),
+    Private(u32),
+}
+
 #[derive(Default)]
 pub(super) struct Tab {
     admin: Option<Admin>,
@@ -90,9 +99,11 @@ pub(super) struct Tab {
     selection: Item,
     folded: BTreeSet<u32>,
     log: VecDeque<String>,
-    chat: Option<Chat>,
+    chat: ChatView,
     private: BTreeMap<u32, String>,
-    unread: BTreeSet<u32>,
+    unread_server: usize,
+    unread_channel: usize,
+    unread: BTreeMap<u32, usize>,
     drafts: BTreeMap<String, String>,
     last: u64,
     targets: Vec<WhisperTarget>,
@@ -100,9 +111,7 @@ pub(super) struct Tab {
     icons: BTreeMap<u32, (Vec<u8>, egui::TextureHandle)>,
 }
 fn nick(s: &State, id: u32) -> String {
-    s.members
-        .get(&id)
-        .map_or_else(|| format!("#{id}"), |m| m.nick.clone())
+    s.sender_name(id)
 }
 fn spacer(c: &Channel) -> Option<&str> {
     let (tag, name) = c.name.split_once(']')?;
@@ -125,9 +134,23 @@ impl Tab {
         for (sender, chat, _, _) in s.history.iter().skip(s.history.len().saturating_sub(count)) {
             if *sender != s.session {
                 changed = true;
-                if matches!(chat, Chat::Private(_)) {
-                    self.private.insert(*sender, nick(s, *sender));
-                    self.unread.insert(*sender);
+                match conversation(s.session, *sender, chat) {
+                    Chat::Server => {
+                        if !matches!(self.chat, ChatView::All | ChatView::Server) {
+                            self.unread_server = self.unread_server.saturating_add(1);
+                        }
+                    }
+                    Chat::Channel(_) => {
+                        if !matches!(self.chat, ChatView::All | ChatView::Channel(_)) {
+                            self.unread_channel = self.unread_channel.saturating_add(1);
+                        }
+                    }
+                    Chat::Private(peer) => {
+                        self.private.insert(peer, nick(s, peer));
+                        if self.chat != ChatView::Private(peer) && self.chat != ChatView::All {
+                            *self.unread.entry(peer).or_insert(0) += 1;
+                        }
+                    }
                 }
             }
         }
@@ -193,7 +216,7 @@ impl Tab {
         } else {
             if menu(ui, "Private message") {
                 self.private.insert(id, m.nick.clone());
-                self.chat = Some(Chat::Private(id));
+                self.chat = ChatView::Private(id);
             }
             if menu(ui, "Poke…") {
                 self.ask(Prompt::Poke(id));
@@ -289,7 +312,7 @@ impl Tab {
                 self.selection = Item::User(id);
             }
             if r.double_clicked() && !me {
-                self.chat = Some(Chat::Private(id));
+                self.chat = ChatView::Private(id);
                 self.private.insert(id, m.nick.clone());
             }
             r.context_menu(|ui| self.user_menu(ui, l, m));
@@ -329,26 +352,50 @@ impl Tab {
         let s = &l.view.state;
         self.icons
             .retain(|id, _| s.groups.get(id).is_some_and(|g| g.icon.is_some()));
-        let root = ui.selectable_label(
-            self.selection == Item::Server,
-            Text::new(format!("{}  {}", icon::BROADCAST, s.name))
-                .color(INK)
-                .strong(),
-        );
-        if root.clicked() {
-            self.selection = Item::Server;
-        }
-        root.context_menu(|ui| {
-            if menu(ui, "Create channel…") {
-                self.admin = Some(Admin::channel(s, None, None));
-            }
-            if menu(ui, "Groups & permissions…") {
-                self.admin = Some(Admin::groups());
-            }
-            if menu(ui, "Privilege key…") {
-                self.ask(Prompt::Key);
-            }
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                let root = ui.selectable_label(
+                    self.selection == Item::Server,
+                    Text::new(format!("{}  {}", icon::BROADCAST, s.name))
+                        .color(INK)
+                        .strong()
+                        .size(14.5),
+                );
+                if root.clicked() {
+                    self.selection = Item::Server;
+                }
+                root.context_menu(|ui| {
+                    if menu(ui, "Create channel…") {
+                        self.admin = Some(Admin::channel(s, None, None));
+                    }
+                    if menu(ui, "Groups & permissions…") {
+                        self.admin = Some(Admin::groups());
+                    }
+                    if menu(ui, "Privilege key…") {
+                        self.ask(Prompt::Key);
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (proto_lbl, proto_col) = match s.protocol {
+                        caber_client::profile::Protocol::Caber => ("Caber", ACCENT),
+                        caber_client::profile::Protocol::TeamSpeak => ("TS3", MINT),
+                    };
+                    badge(ui, proto_lbl, proto_col);
+                });
+            });
+            ui.colored_label(
+                DIM,
+                Text::new(format!(
+                    "{}  {} / {} online   ·   {} channels",
+                    icon::USERS,
+                    s.members.len(),
+                    s.slots,
+                    s.channels.len()
+                ))
+                .size(12.),
+            );
         });
+        ui.add_space(6.);
         let mut children = BTreeMap::new();
         let mut members = BTreeMap::new();
         for c in s.channels.values() {
@@ -522,35 +569,54 @@ impl Tab {
     }
     fn details(&mut self, ui: &mut Ui, l: &Link, prefs: &Preferences) -> Option<(Uid, u16)> {
         let s = &l.view.state;
-        ui.add_space(8.);
+        ui.add_space(4.);
         match self.selection {
             Item::Channel(id) => {
                 if let Some(c) = s.channels.get(&id) {
-                    ui.heading(&c.name);
-                    ui.colored_label(
-                        DIM,
-                        format!(
-                            "Channel #{id}    ·    Opus {:?}    ·    {} kbps",
-                            c.profile, c.bitrate_kbps
-                        ),
-                    );
-                    ui.separator();
-                    ui.label(&c.topic);
-                    ui.label(format!(
-                        "Slots: {}     Password: {}",
-                        c.slots.map_or("unlimited".into(), |v| v.to_string()),
-                        if c.locked { "yes" } else { "no" }
-                    ));
-                    ui.horizontal_wrapped(|ui| {
-                        if spacer(c).is_none() && primary(ui, "Join channel") {
-                            self.join(l, c);
+                    card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.heading(&c.name);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    badge(ui, &format!("{} kbps", c.bitrate_kbps), MINT);
+                                    badge(ui, &format!("Opus {:?}", c.profile), ACCENT);
+                                    if c.locked {
+                                        badge(ui, "Locked", RED);
+                                    }
+                                },
+                            );
+                        });
+                        ui.colored_label(
+                            DIM,
+                            format!(
+                                "Channel #{id}   ·   Slots: {}",
+                                c.slots.map_or("unlimited".into(), |v| v.to_string()),
+                            ),
+                        );
+                        if !c.topic.is_empty() {
+                            ui.add_space(6.);
+                            ui.separator();
+                            ui.add_space(4.);
+                            ui.label(&c.topic);
                         }
-                        if ui.button("Files").clicked() {
-                            self.files.open(id);
-                        }
-                        if ui.button("Edit").clicked() {
-                            self.admin = Some(Admin::channel(s, Some(id), c.parent));
-                        }
+                        ui.add_space(10.);
+                        ui.horizontal_wrapped(|ui| {
+                            if spacer(c).is_none()
+                                && primary(ui, &format!("{}  Join channel", icon::SIGN_IN))
+                            {
+                                self.join(l, c);
+                            }
+                            if ui.button(format!("{}  Files", icon::FOLDER)).clicked() {
+                                self.files.open(id);
+                            }
+                            if ui
+                                .button(format!("{}  Edit", icon::PENCIL_SIMPLE))
+                                .clicked()
+                            {
+                                self.admin = Some(Admin::channel(s, Some(id), c.parent));
+                            }
+                        });
                     });
                 } else {
                     ui.weak("Channel deleted");
@@ -558,90 +624,163 @@ impl Tab {
             }
             Item::User(id) => {
                 if let Some(m) = s.members.get(&id) {
-                    ui.heading(&m.nick);
-                    ui.colored_label(
-                        DIM,
-                        format!(
-                            "Session #{id}    ·    {}",
-                            s.channels.get(&m.channel).map_or("—", |c| &c.name)
-                        ),
-                    );
-                    ui.monospace(m.uid.to_string());
-                    ui.label(
-                        m.groups
+                    let mut changed_volume = None;
+                    card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.heading(&m.nick);
+                            if id == s.session {
+                                badge(ui, "You", MINT);
+                            }
+                        });
+                        ui.colored_label(
+                            DIM,
+                            format!(
+                                "Session #{id}   ·   {}",
+                                s.channels.get(&m.channel).map_or("—", |c| &c.name)
+                            ),
+                        );
+                        ui.add_space(4.);
+                        ui.monospace(m.uid.to_string());
+                        let group_names: Vec<_> = m
+                            .groups
                             .iter()
                             .filter_map(|g| s.groups.get(g))
                             .map(|g| g.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join("  /  "),
-                    );
-                    if id != s.session {
-                        let mut v = *prefs.volume.get(&m.uid.to_string()).unwrap_or(&100);
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut v, 0..=200)
-                                    .suffix(" %")
-                                    .text("Volume"),
-                            )
-                            .changed()
+                            .collect();
+                        if !group_names.is_empty() {
+                            ui.add_space(4.);
+                            ui.horizontal_wrapped(|ui| {
+                                for g in group_names {
+                                    badge(ui, g, ACCENT);
+                                }
+                            });
+                        }
+                        if id != s.session {
+                            ui.add_space(8.);
+                            let mut v = *prefs.volume.get(&m.uid.to_string()).unwrap_or(&100);
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut v, 0..=200)
+                                        .suffix(" %")
+                                        .text("Volume"),
+                                )
+                                .changed()
+                            {
+                                changed_volume = Some((m.uid, v));
+                            }
+                        }
+                        ui.add_space(8.);
+                        ui.horizontal_wrapped(|ui| {
+                            if id != s.session
+                                && primary(ui, &format!("{}  Private Message", icon::CHAT))
+                            {
+                                self.private.insert(id, m.nick.clone());
+                                self.chat = ChatView::Private(id);
+                            }
+                            if id != s.session
+                                && ui.button(format!("{}  Poke", icon::BELL_RINGING)).clicked()
+                            {
+                                self.ask(Prompt::Poke(id));
+                            }
+                            if ui.button(format!("{}  Stats", icon::CHART_BAR)).clicked() {
+                                l.send(C::Inspect(id));
+                            }
+                            ui.menu_button("More actions", |ui| self.user_menu(ui, l, m));
+                        });
+                        if let Some(i) = self
+                            .info
+                            .as_ref()
+                            .filter(|i| i.session == id && i.uid == m.uid)
                         {
-                            return Some((m.uid, v));
+                            ui.add_space(8.);
+                            ui.separator();
+                            ui.colored_label(
+                                DIM,
+                                format!(
+                                    "{}  ·  {} s  ·  {} bps\nPing {:.1} ms  ·  Jitter {:.1} ms  ·  Loss {:.2} %",
+                                    i.os,
+                                    i.uptime_s,
+                                    i.bitrate_bps,
+                                    i.ping_us as f32 / 1000.,
+                                    i.jitter_us as f32 / 1000.,
+                                    i.loss_basis_points as f32 / 100.
+                                ),
+                            );
                         }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Stats").clicked() {
-                            l.send(C::Inspect(id));
-                        }
-                        ui.menu_button("Actions", |ui| self.user_menu(ui, l, m));
                     });
-                    if let Some(i) = self
-                        .info
-                        .as_ref()
-                        .filter(|i| i.session == id && i.uid == m.uid)
-                    {
-                        ui.label(format!("{}  ·  {} s  ·  {} bps\nPing {:.1} ms  ·  Jitter {:.1} ms  ·  Loss {:.2} %",i.os,i.uptime_s,i.bitrate_bps,i.ping_us as f32/1000.,i.jitter_us as f32/1000.,i.loss_basis_points as f32/100.));
+                    if changed_volume.is_some() {
+                        return changed_volume;
                     }
                 } else {
                     ui.weak("Member disconnected");
                 }
             }
             Item::Server => {
-                ui.heading(&s.name);
-                ui.colored_label(
-                    DIM,
-                    format!(
-                        "{}  Visible members: {}   ·   Slots: {}   ·   Channels: {}",
-                        icon::USERS,
-                        s.members.len(),
-                        s.slots,
-                        s.channels.len()
-                    ),
-                );
-                if !s.message.is_empty() {
-                    ui.add_space(12.);
-                    ui.label(&s.message);
-                }
-                if let (Some(me), Some(room)) = (s.me(), s.room()) {
-                    section(ui, "Current Channel");
-                    ui.colored_label(
-                        MINT,
-                        format!("{}   {}    /    {}", icon::HEADPHONES, me.nick, room.name),
-                    );
-                    let proto = match s.protocol {
-                        caber_client::profile::Protocol::Caber => "QUIC / TLS 1.3",
-                        caber_client::profile::Protocol::TeamSpeak => "TeamSpeak 3",
-                    };
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading(&s.name);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (proto, col) = match s.protocol {
+                                caber_client::profile::Protocol::Caber => {
+                                    ("QUIC / TLS 1.3", ACCENT)
+                                }
+                                caber_client::profile::Protocol::TeamSpeak => ("TeamSpeak 3", MINT),
+                            };
+                            badge(ui, proto, col);
+                        });
+                    });
                     ui.colored_label(
                         DIM,
                         format!(
-                            "Opus {:?}   ·   {} kbps   ·   {}",
-                            room.profile, room.bitrate_kbps, proto
+                            "{}  {} / {} members   ·   {} channels",
+                            icon::USERS,
+                            s.members.len(),
+                            s.slots,
+                            s.channels.len()
                         ),
                     );
-                }
-                ui.add_space(12.);
-                if ui.button("Use Privilege Key…").clicked() {
-                    self.ask(Prompt::Key);
+                    if !s.message.is_empty() {
+                        ui.add_space(8.);
+                        ui.separator();
+                        ui.add_space(4.);
+                        ui.label(&s.message);
+                    }
+                });
+                if let (Some(me), Some(room)) = (s.me(), s.room()) {
+                    ui.add_space(8.);
+                    card(ui, |ui| {
+                        ui.label(
+                            Text::new(format!("{}  Current Channel", icon::HEADPHONES))
+                                .size(13.5)
+                                .strong()
+                                .color(MINT),
+                        );
+                        ui.add_space(4.);
+                        ui.label(
+                            Text::new(format!("{}   in   #{}", me.nick, room.name))
+                                .color(INK)
+                                .strong(),
+                        );
+                        ui.colored_label(
+                            DIM,
+                            format!("Opus {:?}   ·   {} kbps", room.profile, room.bitrate_kbps),
+                        );
+                        ui.add_space(6.);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .button(format!("{}  Use Privilege Key…", icon::KEY))
+                                .clicked()
+                            {
+                                self.ask(Prompt::Key);
+                            }
+                            if ui
+                                .button(format!("{}  Channel Files", icon::FOLDER))
+                                .clicked()
+                            {
+                                self.files.open(room.id);
+                            }
+                        });
+                    });
                 }
             }
         }
@@ -649,47 +788,55 @@ impl Tab {
     }
     fn chat(&mut self, ui: &mut Ui, l: &Link) {
         let s = &l.view.state;
-        let room = s.me().map_or(Chat::Server, |m| Chat::Channel(m.channel));
-        if self.chat.is_none() || matches!(self.chat, Some(Chat::Channel(_))) {
-            self.chat = Some(room.clone());
+        let room_id = s.me().map(|m| m.channel);
+        let room_name = s.room().map_or("Channel", |c| c.name.as_str());
+        if let ChatView::Channel(_) = self.chat {
+            if let Some(id) = room_id {
+                self.chat = ChatView::Channel(id);
+            }
         }
+
         egui::ScrollArea::horizontal()
             .id_salt("chats")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .selectable_label(self.chat == Some(Chat::Server), "Server")
-                        .clicked()
+                    if pill_tab(
+                        ui,
+                        self.chat == ChatView::All,
+                        &format!("{}  All", icon::CHAT_CIRCLE_TEXT),
+                    )
+                    .clicked()
                     {
-                        self.chat = Some(Chat::Server);
+                        self.chat = ChatView::All;
                     }
-                    if ui
-                        .selectable_label(
-                            self.chat.as_ref() == Some(&room),
-                            format!(
-                                "{}  {}",
-                                icon::CHAT,
-                                s.room().map_or("Channel", |c| &c.name)
-                            ),
-                        )
-                        .clicked()
-                    {
-                        self.chat = Some(room);
+                    let server_lbl = if self.unread_server > 0 {
+                        format!("{}  Server ({})", icon::BROADCAST, self.unread_server)
+                    } else {
+                        format!("{}  Server", icon::BROADCAST)
+                    };
+                    if pill_tab(ui, self.chat == ChatView::Server, &server_lbl).clicked() {
+                        self.chat = ChatView::Server;
+                    }
+                    if let Some(rid) = room_id {
+                        let ch_lbl = if self.unread_channel > 0 {
+                            format!("{}  #{} ({})", icon::CHAT, room_name, self.unread_channel)
+                        } else {
+                            format!("{}  #{room_name}", icon::CHAT)
+                        };
+                        if pill_tab(ui, self.chat == ChatView::Channel(rid), &ch_lbl).clicked() {
+                            self.chat = ChatView::Channel(rid);
+                        }
                     }
                     let mut closed = None;
                     for (&id, name) in &self.private {
-                        if ui
-                            .selectable_label(
-                                self.chat == Some(Chat::Private(id)),
-                                Text::new(name).color(if self.unread.contains(&id) {
-                                    GREEN
-                                } else {
-                                    MINT
-                                }),
-                            )
-                            .clicked()
-                        {
-                            self.chat = Some(Chat::Private(id));
+                        let count = self.unread.get(&id).copied().unwrap_or(0);
+                        let lbl = if count > 0 {
+                            format!("{}  {name} ({count})", icon::USER)
+                        } else {
+                            format!("{}  {name}", icon::USER)
+                        };
+                        if pill_tab(ui, self.chat == ChatView::Private(id), &lbl).clicked() {
+                            self.chat = ChatView::Private(id);
                         }
                         if tool(ui, icon::X, "Close private chat", DIM).clicked() {
                             closed = Some(id);
@@ -698,54 +845,121 @@ impl Tab {
                     if let Some(id) = closed {
                         self.private.remove(&id);
                         self.unread.remove(&id);
-                        if self.chat == Some(Chat::Private(id)) {
-                            self.chat = None;
+                        if self.chat == ChatView::Private(id) {
+                            self.chat = ChatView::All;
                         }
                     }
                 })
             });
-        let chat = self.chat.clone().unwrap_or(Chat::Server);
-        if let Chat::Private(id) = chat {
-            self.unread.remove(&id);
+
+        match self.chat {
+            ChatView::All => {
+                self.unread_server = 0;
+                self.unread_channel = 0;
+                self.unread.clear();
+            }
+            ChatView::Server => self.unread_server = 0,
+            ChatView::Channel(_) => self.unread_channel = 0,
+            ChatView::Private(id) => {
+                self.unread.remove(&id);
+            }
         }
-        let key = format!("{chat:?}");
+
+        let send_target = match self.chat {
+            ChatView::All => room_id.map_or(Chat::Server, Chat::Channel),
+            ChatView::Server => Chat::Server,
+            ChatView::Channel(id) => Chat::Channel(id),
+            ChatView::Private(id) => Chat::Private(id),
+        };
+        let key = format!("{:?}", self.chat);
         ui.separator();
-        let height = (ui.available_height() - 40.).max(40.);
+        let height = (ui.available_height() - 44.).max(48.);
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
             egui::ScrollArea::vertical()
                 .id_salt((l.id, &key))
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let mut shown = 0usize;
                     for (sender, target, text, time) in &s.history {
-                        if conversation(s.session, *sender, target) != chat {
+                        let conv = conversation(s.session, *sender, target);
+                        let visible = match &self.chat {
+                            ChatView::All => true,
+                            ChatView::Server => conv == Chat::Server,
+                            ChatView::Channel(id) => conv == Chat::Channel(*id),
+                            ChatView::Private(id) => conv == Chat::Private(*id),
+                        };
+                        if !visible {
                             continue;
                         }
+                        shown += 1;
                         ui.horizontal_wrapped(|ui| {
                             ui.colored_label(
                                 DIM,
-                                format!("{:02}:{:02}", time / 3600000 % 24, time / 60000 % 60),
+                                Text::new(format!(
+                                    "{:02}:{:02}",
+                                    time / 3_600_000 % 24,
+                                    time / 60_000 % 60
+                                ))
+                                .monospace()
+                                .size(12.),
                             )
                             .on_hover_text("UTC");
-                            ui.colored_label(
-                                if *sender == s.session { DIM } else { INK },
-                                format!("{}:", nick(s, *sender)),
+                            if self.chat == ChatView::All {
+                                match &conv {
+                                    Chat::Server => badge(ui, "Server", ACCENT),
+                                    Chat::Private(peer) => {
+                                        let peer_name = nick(s, *peer);
+                                        badge(ui, &format!("PM · {peer_name}"), GREEN);
+                                    }
+                                    Chat::Channel(cid) => {
+                                        let ch = s
+                                            .channels
+                                            .get(cid)
+                                            .map_or("Channel", |c| c.name.as_str());
+                                        badge(ui, &format!("#{ch}"), DIM);
+                                    }
+                                }
+                            }
+                            let name_color = if *sender == 0 {
+                                ACCENT
+                            } else if *sender == s.session {
+                                MINT
+                            } else {
+                                GREEN
+                            };
+                            ui.label(
+                                Text::new(format!("{}:", nick(s, *sender)))
+                                    .color(name_color)
+                                    .strong(),
                             );
-                            ui.label(text);
+                            ui.label(Text::new(text).color(INK));
                         });
+                    }
+                    if shown == 0 {
+                        ui.add_space(12.);
+                        ui.colored_label(DIM, "No messages yet. Type below to start chatting.");
                     }
                 });
         });
+        let placeholder = match &send_target {
+            Chat::Server => "Message Server…".to_owned(),
+            Chat::Channel(cid) => {
+                let ch = s.channels.get(cid).map_or(room_name, |c| c.name.as_str());
+                format!("Message #{ch}…")
+            }
+            Chat::Private(peer) => format!("Private message to {}…", nick(s, *peer)),
+        };
         ui.horizontal(|ui| {
             let draft = self.drafts.entry(key).or_default();
             let input = ui.add(
                 egui::TextEdit::singleline(draft)
                     .margin(egui::Margin::symmetric(10, 7))
-                    .hint_text("Type a message…")
-                    .desired_width((ui.available_width() - 60.).max(80.)),
+                    .hint_text(placeholder)
+                    .desired_width((ui.available_width() - 88.).max(80.)),
             );
             let go = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (tool(ui, icon::PAPER_PLANE_RIGHT, "Send · Enter", MINT).clicked() || go)
+            if (primary(ui, &format!("{} Send", icon::PAPER_PLANE_RIGHT)) || go)
                 && !draft.trim().is_empty()
             {
                 let raw = std::mem::take(draft);
@@ -759,14 +973,14 @@ impl Tab {
                     match act {
                         caber_client::mods::ModAction::Chat(msg) => {
                             if msg.len() <= 8192 {
-                                l.send(C::Message(chat, msg));
+                                l.send(C::Message(send_target, msg));
                             }
                         }
                         caber_client::mods::ModAction::Log(msg) => self.log(msg),
                         caber_client::mods::ModAction::Rename(nick) => l.send(C::Rename(nick)),
                     }
                 } else if raw.len() <= 8192 {
-                    l.send(C::Message(chat, raw));
+                    l.send(C::Message(send_target, raw));
                 } else {
                     self.log("Message exceeds 8192 bytes".into());
                 }
@@ -903,7 +1117,10 @@ mod tests {
     use super::*;
     #[test]
     fn unread_tracks_messages_even_with_same_timestamp() {
-        let mut tab = Tab::default();
+        let mut tab = Tab {
+            chat: ChatView::Server,
+            ..Default::default()
+        };
         let mut state = State {
             session: 7,
             ..Default::default()
@@ -916,7 +1133,7 @@ mod tests {
             assert!(tab.changed(&state));
             assert!(!tab.changed(&state));
         }
-        assert_eq!(tab.unread, BTreeSet::from([8, 9]));
+        assert_eq!(tab.unread, BTreeMap::from([(8, 2), (9, 1)]));
     }
     #[test]
     fn private_threads_follow_peer_not_destination() {

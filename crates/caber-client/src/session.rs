@@ -223,6 +223,7 @@ pub struct State {
     pub bans: BTreeMap<u64, Ban>,
     pub history: VecDeque<(u32, Chat, String, u64)>,
     pub message_count: u64,
+    pub sender_names: BTreeMap<u32, String>,
     pub speakers: BTreeMap<u32, Instant>,
 }
 impl State {
@@ -231,6 +232,21 @@ impl State {
     }
     pub fn room(&self) -> Option<&Channel> {
         self.channels.get(&self.me()?.channel)
+    }
+    pub fn sender_name(&self, id: u32) -> String {
+        if let Some(m) = self.members.get(&id) {
+            return m.nick.clone();
+        }
+        if let Some(name) = self.sender_names.get(&id) {
+            if !name.is_empty() {
+                return name.clone();
+            }
+        }
+        if id == 0 {
+            "Server".into()
+        } else {
+            format!("#{id}")
+        }
     }
     pub(crate) fn record_message(&mut self, p: &S) -> Result<()> {
         self.update(p)
@@ -263,12 +279,29 @@ impl State {
                 text,
                 unix_ms,
             } => {
+                if let Some(m) = self.members.get(sender) {
+                    self.sender_names.insert(*sender, m.nick.clone());
+                }
                 self.message_count += 1;
                 if self.history.len() >= 256 {
                     self.history.pop_front();
                 }
                 self.history
                     .push_back((*sender, chat.clone(), text.clone(), *unix_ms));
+            }
+            S::Poke(sender, text) => {
+                if let Some(m) = self.members.get(sender) {
+                    self.sender_names.insert(*sender, m.nick.clone());
+                }
+                let unix_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                self.message_count += 1;
+                if self.history.len() >= 256 {
+                    self.history.pop_front();
+                }
+                self.history
+                    .push_back((*sender, Chat::Server, format!("[Poke] {text}"), unix_ms));
             }
             S::BanEntry(id, ban) => {
                 self.bans.insert(*id, ban.clone());

@@ -38,6 +38,7 @@ const TS3_MAX_OPUS_BYTES: usize = 480;
 pub(crate) struct TeamSpeakBackend {
     con: Connection,
     queue: VecDeque<Event>,
+    sender_names: BTreeMap<u32, String>,
     rx_seq: BTreeMap<u16, (u16, u32)>,
     tx_id: u16,
     connected_at: Instant,
@@ -383,6 +384,7 @@ fn collect_book_messages(
     book: &data::Connection,
     events: Vec<tsclientlib::events::Event>,
     queue: &mut VecDeque<Event>,
+    sender_names: &mut BTreeMap<u32, String>,
 ) {
     let room = book
         .clients
@@ -396,6 +398,9 @@ fn collect_book_messages(
         } = event
         {
             let sender = u32::from(invoker.id.0);
+            if !invoker.name.trim().is_empty() {
+                sender_names.insert(sender, invoker.name);
+            }
             let packet = match chat_target(book.own_client, room, invoker.id, target) {
                 Some(chat) => S::Message {
                     sender,
@@ -450,6 +455,7 @@ impl TeamSpeakBackend {
         let mut con = opts.connect().map_err(|e| anyhow!("TeamSpeak: {e}"))?;
 
         let mut initial_queue = VecDeque::new();
+        let mut sender_names = BTreeMap::new();
         let mut subscribed = false;
         let deadline = Instant::now() + Duration::from_secs(25);
         loop {
@@ -473,7 +479,7 @@ impl TeamSpeakBackend {
             match item {
                 Ok(StreamItem::BookEvents(events)) => {
                     if let Ok(book) = con.get_state() {
-                        collect_book_messages(book, events, &mut initial_queue);
+                        collect_book_messages(book, events, &mut initial_queue, &mut sender_names);
                     }
                     let ready = con.get_state().ok().map(|ts_state| {
                         let need_sub = !subscribed;
@@ -508,7 +514,7 @@ impl TeamSpeakBackend {
                     }
                 }
                 Ok(StreamItem::MessageEvent(InMessage::TextMessage(msg))) => {
-                    Self::collect_text(&con, &msg, &mut initial_queue);
+                    Self::collect_text(&con, &msg, &mut initial_queue, &mut sender_names);
                 }
                 Ok(_) => {}
                 Err(e @ tsclientlib::Error::ConnectTs(_)) => {
@@ -532,11 +538,27 @@ impl TeamSpeakBackend {
             state.me().is_some(),
             "TeamSpeak session missing local client"
         );
+        if !state.message.trim().is_empty() {
+            let server_label = if state.name.trim().is_empty() {
+                "Server".to_owned()
+            } else {
+                state.name.clone()
+            };
+            sender_names.entry(0).or_insert(server_label);
+            initial_queue.push_front(Event::Packet(S::Message {
+                sender: 0,
+                chat: Chat::Server,
+                text: state.message.clone(),
+                unix_ms: now_unix_ms(),
+            }));
+        }
+        state.sender_names.extend(sender_names.clone());
 
         Ok((
             Self {
                 con,
                 queue: initial_queue,
+                sender_names,
                 rx_seq: BTreeMap::new(),
                 tx_id: 0,
                 connected_at: Instant::now(),
@@ -551,6 +573,7 @@ impl TeamSpeakBackend {
         con: &Connection,
         msg: &tsclientlib::messages::s2c::InTextMessage,
         queue: &mut VecDeque<Event>,
+        sender_names: &mut BTreeMap<u32, String>,
     ) {
         let own_channel = con
             .get_state()
@@ -563,6 +586,9 @@ impl TeamSpeakBackend {
             .map_or(0, |s| u32::from(s.own_client.0));
         for part in msg.iter() {
             let sender = u32::from(part.invoker_id.0);
+            if !part.invoker_name.trim().is_empty() {
+                sender_names.insert(sender, part.invoker_name.clone());
+            }
             let chat = match part.target {
                 TextMessageTargetMode::Server => Chat::Server,
                 TextMessageTargetMode::Channel => Chat::Channel(own_channel),
@@ -1057,9 +1083,23 @@ impl TeamSpeakBackend {
 
     pub(crate) async fn next(&mut self, state: &mut State) -> Result<Event> {
         loop {
-            if let Some(ev) = self.queue.pop_front() {
-                if let Event::Packet(ref p) = ev {
-                    if matches!(p, S::Message { .. } | S::BanEntry(..)) {
+            if let Some(mut ev) = self.queue.pop_front() {
+                if !self.sender_names.is_empty() {
+                    state.sender_names.extend(self.sender_names.clone());
+                }
+                if let Event::Packet(ref mut p) = ev {
+                    if let S::Message {
+                        chat: Chat::Channel(room),
+                        ..
+                    } = p
+                    {
+                        if *room == 0 {
+                            if let Some(me) = state.me() {
+                                *room = me.channel;
+                            }
+                        }
+                    }
+                    if matches!(p, S::Message { .. } | S::Poke(..) | S::BanEntry(..)) {
                         state.record_message(p)?;
                     }
                 }
@@ -1075,7 +1115,12 @@ impl TeamSpeakBackend {
                 Ok(StreamItem::BookEvents(events)) => {
                     if let Ok(ts_state) = self.con.get_state() {
                         sync_state(ts_state, state, Some(&mut self.queue));
-                        collect_book_messages(ts_state, events, &mut self.queue);
+                        collect_book_messages(
+                            ts_state,
+                            events,
+                            &mut self.queue,
+                            &mut self.sender_names,
+                        );
                     }
                 }
                 Ok(StreamItem::MessageEvent(InMessage::BanList(list))) => {
@@ -1103,14 +1148,16 @@ impl TeamSpeakBackend {
                     self.queue.push_back(Event::Packet(S::BansEnd));
                 }
                 Ok(StreamItem::MessageEvent(InMessage::TextMessage(msg))) => {
-                    Self::collect_text(&self.con, &msg, &mut self.queue);
+                    Self::collect_text(&self.con, &msg, &mut self.queue, &mut self.sender_names);
                 }
                 Ok(StreamItem::MessageEvent(InMessage::ClientPoke(poke))) => {
                     for part in poke.iter() {
-                        self.queue.push_back(Event::Packet(S::Poke(
-                            u32::from(part.invoker_id.0),
-                            part.message.clone(),
-                        )));
+                        let sender = u32::from(part.invoker_id.0);
+                        if !part.invoker_name.trim().is_empty() {
+                            self.sender_names.insert(sender, part.invoker_name.clone());
+                        }
+                        self.queue
+                            .push_back(Event::Packet(S::Poke(sender, part.message.clone())));
                     }
                 }
                 Ok(StreamItem::Audio(packet)) => {

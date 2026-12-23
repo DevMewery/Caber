@@ -17,7 +17,7 @@ use caber_proto::{
     packets::{Chat, ClientPacket as C, Profile, ServerPacket as S, Status},
     paths::Paths,
 };
-use eframe::egui::{self, Color32 as Color, RichText as Text};
+use eframe::egui::{self, Color32 as Color, CornerRadius, RichText as Text, Stroke};
 use egui_phosphor::regular as icon;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -42,16 +42,23 @@ fn apply_mobile_theme(ctx: &egui::Context, p: &ThemePalette) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = rgb(p.panel);
     v.window_fill = rgb(p.panel);
+    v.window_corner_radius = CornerRadius::same(12);
     v.extreme_bg_color = rgb(p.bg);
     v.faint_bg_color = rgb(p.faint_bg);
     v.selection.bg_fill = rgb(p.selection);
-    v.selection.stroke = egui::Stroke::new(1_f32, Color::WHITE);
+    v.selection.stroke = Stroke::new(1.0_f32, rgb(p.mint));
     v.hyperlink_color = rgb(p.mint);
-    v.widgets.noninteractive.bg_stroke.color = rgb(p.border);
+    v.widgets.noninteractive.corner_radius = CornerRadius::same(8);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, rgb(p.border));
     v.widgets.noninteractive.fg_stroke.color = rgb(p.ink);
+    v.widgets.inactive.corner_radius = CornerRadius::same(8);
     v.widgets.inactive.fg_stroke.color = rgb(p.ink);
     v.widgets.inactive.weak_bg_fill = rgb(p.btn_inactive);
+    v.widgets.inactive.bg_fill = rgb(p.btn_inactive);
+    v.widgets.hovered.corner_radius = CornerRadius::same(8);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, rgb(p.mint));
     v.widgets.hovered.weak_bg_fill = rgb(p.btn_hovered);
+    v.widgets.active.corner_radius = CornerRadius::same(8);
     v.widgets.active.weak_bg_fill = rgb(p.btn_active);
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
@@ -59,12 +66,67 @@ fn apply_mobile_theme(ctx: &egui::Context, p: &ThemePalette) {
         s.spacing.button_padding = egui::vec2(14., 10.);
         s.spacing.interact_size = egui::vec2(44., 42.);
         s.text_styles
-            .insert(egui::TextStyle::Body, egui::FontId::proportional(16.));
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(15.5));
         s.text_styles
-            .insert(egui::TextStyle::Button, egui::FontId::proportional(16.));
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(15.5));
         s.text_styles
             .insert(egui::TextStyle::Heading, egui::FontId::proportional(20.));
+        s.text_styles
+            .insert(egui::TextStyle::Small, egui::FontId::proportional(13.));
     });
+}
+
+fn m_card<R>(ui: &mut egui::Ui, p: &ThemePalette, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::NONE
+        .fill(rgb(p.faint_bg))
+        .stroke(Stroke::new(1.0_f32, rgb(p.border)))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(14))
+        .show(ui, body)
+        .inner
+}
+
+fn m_badge(ui: &mut egui::Ui, label: &str, color: Color) {
+    egui::Frame::NONE
+        .fill(Color::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            36,
+        ))
+        .stroke(Stroke::new(
+            1.0_f32,
+            Color::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 120),
+        ))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.label(Text::new(label).size(12.5).color(color).strong());
+        });
+}
+
+fn m_pill(ui: &mut egui::Ui, p: &ThemePalette, selected: bool, label: &str) -> egui::Response {
+    let fill = if selected {
+        rgb(p.selection)
+    } else {
+        rgb(p.btn_inactive)
+    };
+    let stroke = if selected {
+        Stroke::new(1.2_f32, rgb(p.mint))
+    } else {
+        Stroke::new(1.0_f32, rgb(p.border))
+    };
+    let text = if selected {
+        Text::new(label).color(Color::WHITE).strong()
+    } else {
+        Text::new(label).color(rgb(p.dim))
+    };
+    ui.add(
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(10)),
+    )
 }
 
 enum Cmd {
@@ -125,6 +187,8 @@ pub struct MobileApp {
     bookmark_name: String,
     protocol: Protocol,
     chat_draft: String,
+    chat_server: bool,
+    last_seen_msg: u64,
     voice_mode: Activation,
     denoise: bool,
     threshold: f32,
@@ -202,6 +266,8 @@ impl MobileApp {
             bookmark_name: String::new(),
             protocol: Protocol::Caber,
             chat_draft: String::new(),
+            chat_server: false,
+            last_seen_msg: 0,
             voice_mode: Activation::PushToTalk,
             denoise: true,
             threshold: -42.0,
@@ -533,415 +599,851 @@ impl eframe::App for MobileApp {
         } else {
             false
         };
-        let accent = rgb(self.palette.accent);
-        let mint = rgb(self.palette.mint);
-        let green = rgb(self.palette.green);
-        let red = rgb(self.palette.red);
-        let dim = rgb(self.palette.dim);
-        let primary_fill = rgb(self.palette.primary);
+        let p = self.palette;
+        let accent = rgb(p.accent);
+        let mint = rgb(p.mint);
+        let green = rgb(p.green);
+        let red = rgb(p.red);
+        let dim = rgb(p.dim);
+        let ink = rgb(p.ink);
+        let primary_fill = rgb(p.primary);
 
-        egui::TopBottomPanel::top("mobile_top").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    Text::new(format!("{}  Caber", icon::WAVEFORM))
-                        .strong()
-                        .color(accent)
-                        .size(20.),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(st) = &snap.stats {
-                        ui.colored_label(
-                            green,
-                            format!("{} {} ms", icon::RECORD, st.rtt.as_millis()),
-                        );
-                    } else {
-                        ui.colored_label(dim, self.i18n.t("Disconnected"));
-                    }
-                });
-            });
-        });
+        let total_msgs = snap.state.as_ref().map_or(0, |s| s.message_count);
+        if self.page == Page::Chat {
+            self.last_seen_msg = total_msgs;
+        }
+        let unread_chat = total_msgs.saturating_sub(self.last_seen_msg);
 
-        egui::TopBottomPanel::bottom("mobile_nav").show(ctx, |ui| {
-            ui.columns(4, |cols| {
-                let items = [
-                    (Page::Connect, icon::PLUG, self.i18n.t("Connect")),
-                    (Page::Channels, icon::SPEAKER_HIGH, "Channels"),
-                    (Page::Chat, icon::CHAT_CIRCLE, "Chat"),
-                    (Page::Settings, icon::GEAR, self.i18n.t("Settings")),
-                ];
-                for (i, (page, glyph, label)) in items.into_iter().enumerate() {
-                    let selected = self.page == page;
-                    if cols[i]
-                        .selectable_label(selected, format!("{glyph}\n{label}"))
-                        .clicked()
-                    {
-                        self.page = page;
+        egui::TopBottomPanel::top("mobile_top")
+            .frame(
+                egui::Frame::NONE
+                    .fill(rgb(p.panel))
+                    .stroke(Stroke::new(1.0_f32, rgb(p.border)))
+                    .inner_margin(egui::Margin::symmetric(14, 10)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        Text::new(format!("{}  Caber", icon::WAVEFORM))
+                            .strong()
+                            .color(mint)
+                            .size(20.),
+                    );
+                    if let Some(st) = &snap.state {
+                        let (proto_lbl, proto_col) = match st.protocol {
+                            Protocol::Caber => ("QUIC", accent),
+                            Protocol::TeamSpeak => ("TS3", mint),
+                        };
+                        m_badge(ui, proto_lbl, proto_col);
                     }
-                }
-            });
-        });
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if self.ptt_held
-                && (self.page != Page::Channels
-                    || !snap.microphone
-                    || !ctx.input(|i| i.pointer.primary_down()))
-            {
-                self.ptt_held = false;
-                let _ = self.tx.send(Cmd::Ptt(false));
-            }
-            if !snap.audio_error.is_empty() {
-                ui.colored_label(red, &snap.audio_error);
-            }
-            #[cfg(target_os = "android")]
-            if snap.state.is_some() && !snap.microphone {
-                if snap.audio_ready {
-                    ui.label("Listen only");
-                }
-                if ui.button("Enable microphone").clicked() {
-                    if let Err(e) = platform::invoke(None) {
-                        self.error = e.to_string();
-                    }
-                    let _ = self.tx.send(Cmd::SetAudio {
-                        mode: self.voice_mode,
-                        denoise: self.denoise,
-                        threshold: self.threshold,
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(st) = &snap.stats {
+                            m_badge(
+                                ui,
+                                &format!("{} {} ms", icon::RECORD, st.rtt.as_millis()),
+                                green,
+                            );
+                        } else {
+                            m_badge(ui, self.i18n.t("Disconnected"), dim);
+                        }
                     });
-                }
-            }
-            if !self.error.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(red, &self.error);
-                    if ui.small_button("×").clicked() {
-                        self.error.clear();
-                    }
                 });
-                ui.separator();
-            }
-            egui::ScrollArea::vertical()
-                .id_salt(self.page as u8)
-                .stick_to_bottom(self.page == Page::Chat)
-                .show(ui, |ui| match self.page {
-                    Page::Connect => {
-                        ui.heading(self.i18n.t("Connect to Server"));
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(
-                                &mut self.protocol,
-                                Protocol::Caber,
-                                "Caber (QUIC)",
-                            );
-                            ui.selectable_value(
-                                &mut self.protocol,
-                                Protocol::TeamSpeak,
-                                "TeamSpeak 3",
-                            );
-                        });
-                        ui.label(self.i18n.t("Server address"));
-                        if field(
-                            ui,
-                            0,
-                            &mut self.address,
-                            "voice.example.org:9987",
-                            &mut self.error,
-                        ) && ts3::looks_like_ts_address(&self.address)
-                        {
-                            self.protocol = Protocol::TeamSpeak;
-                        }
-                        ui.label(self.i18n.t("Nickname"));
-                        field(ui, 1, &mut self.nick, "Nickname", &mut self.error);
-                        ui.label(self.i18n.t("Server password (optional)"));
-                        field(ui, 2, &mut self.password, "Optional", &mut self.error);
-                        if self.protocol == Protocol::Caber {
-                            ui.label(self.i18n.t("Certificate fingerprint · BLAKE3"));
-                            field(ui, 3, &mut self.fingerprint, "Optional", &mut self.error);
-                        }
-                        ui.label(self.i18n.t("Bookmark name"));
-                        field(ui, 4, &mut self.bookmark_name, "Optional", &mut self.error);
-                        ui.add_space(6.);
-                        if ui
+            });
+
+        egui::TopBottomPanel::bottom("mobile_nav")
+            .frame(
+                egui::Frame::NONE
+                    .fill(rgb(p.panel))
+                    .stroke(Stroke::new(1.0_f32, rgb(p.border)))
+                    .inner_margin(egui::Margin::symmetric(8, 8)),
+            )
+            .show(ctx, |ui| {
+                ui.columns(4, |cols| {
+                    let chat_label = if unread_chat > 0 {
+                        format!("Chat ({unread_chat})")
+                    } else {
+                        "Chat".to_owned()
+                    };
+                    let items = [
+                        (Page::Connect, icon::PLUG, self.i18n.t("Connect").to_owned()),
+                        (Page::Channels, icon::SPEAKER_HIGH, "Channels".to_owned()),
+                        (Page::Chat, icon::CHAT_CIRCLE_TEXT, chat_label),
+                        (
+                            Page::Settings,
+                            icon::GEAR,
+                            self.i18n.t("Settings").to_owned(),
+                        ),
+                    ];
+                    for (i, (page, glyph, label)) in items.into_iter().enumerate() {
+                        let selected = self.page == page;
+                        let fill = if selected {
+                            rgb(p.selection)
+                        } else {
+                            Color::TRANSPARENT
+                        };
+                        let stroke = if selected {
+                            Stroke::new(1.0_f32, mint)
+                        } else {
+                            Stroke::NONE
+                        };
+                        let col = if selected {
+                            Color::WHITE
+                        } else if page == Page::Chat && unread_chat > 0 {
+                            green
+                        } else {
+                            dim
+                        };
+                        if cols[i]
                             .add_sized(
-                                [ui.available_width(), 44.],
+                                [cols[i].available_width(), 52.],
                                 egui::Button::new(
-                                    Text::new(self.i18n.t("Connect"))
-                                        .strong()
-                                        .color(Color::WHITE),
+                                    Text::new(format!("{glyph}\n{label}")).color(col).size(13.5),
                                 )
-                                .fill(primary_fill),
+                                .fill(fill)
+                                .stroke(stroke)
+                                .corner_radius(CornerRadius::same(10)),
                             )
                             .clicked()
                         {
-                            self.start_connect();
-                        }
-                        if snap.state.is_some()
-                            && ui
-                                .add_sized(
-                                    [ui.available_width(), 40.],
-                                    egui::Button::new(self.i18n.t("Disconnect")),
-                                )
-                                .clicked()
-                        {
-                            let _ = self.tx.send(Cmd::Disconnect);
-                        }
-                        if !self.prefs.servers.is_empty() {
-                            ui.separator();
-                            ui.heading(self.i18n.t("Bookmarks"));
-                            for (name, bm) in self.prefs.servers.clone() {
-                                if ui
-                                    .button(format!(
-                                        "{}  {} ({})",
-                                        icon::BOOKMARK,
-                                        name,
-                                        bm.address
-                                    ))
-                                    .clicked()
-                                {
-                                    self.address = bm.address;
-                                    self.nick = bm.nick;
-                                    self.fingerprint = bm.fingerprint;
-                                    self.protocol = bm.protocol;
-                                    self.bookmark_name = name;
-                                }
-                            }
+                            self.page = page;
                         }
                     }
-                    Page::Channels => {
-                        if let Some(pin) = &snap.pin_prompt {
-                            ui.colored_label(mint, "Verify server BLAKE3 fingerprint:");
-                            ui.monospace(pin);
-                            if ui.button("Trust & Connect").clicked() {
-                                self.fingerprint = pin.clone();
-                                self.start_connect();
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(rgb(p.bg))
+                    .inner_margin(egui::Margin::same(12)),
+            )
+            .show(ctx, |ui| {
+                if self.ptt_held
+                    && (self.page != Page::Channels
+                        || !snap.microphone
+                        || !ctx.input(|i| i.pointer.primary_down()))
+                {
+                    self.ptt_held = false;
+                    let _ = self.tx.send(Cmd::Ptt(false));
+                }
+                if !snap.audio_error.is_empty() {
+                    m_card(ui, &p, |ui| {
+                        ui.colored_label(red, &snap.audio_error);
+                    });
+                    ui.add_space(6.);
+                }
+                #[cfg(target_os = "android")]
+                if snap.state.is_some() && !snap.microphone {
+                    m_card(ui, &p, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.colored_label(
+                                mint,
+                                if snap.audio_ready {
+                                    "Listen-only mode"
+                                } else {
+                                    "Microphone permission needed"
+                                },
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                Text::new("Enable Mic")
+                                                    .color(Color::WHITE)
+                                                    .strong(),
+                                            )
+                                            .fill(primary_fill)
+                                            .corner_radius(CornerRadius::same(8)),
+                                        )
+                                        .clicked()
+                                    {
+                                        if let Err(e) = platform::invoke(None) {
+                                            self.error = e.to_string();
+                                        }
+                                        let _ = self.tx.send(Cmd::SetAudio {
+                                            mode: self.voice_mode,
+                                            denoise: self.denoise,
+                                            threshold: self.threshold,
+                                        });
+                                    }
+                                },
+                            );
+                        });
+                    });
+                    ui.add_space(6.);
+                }
+                if !self.error.is_empty() {
+                    m_card(ui, &p, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(red, &self.error);
+                            if ui.small_button("×").clicked() {
+                                self.error.clear();
                             }
-                            ui.separator();
-                        }
-                        if let Some(state) = &snap.state {
-                            ui.heading(&state.name);
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .button(
-                                        Text::new(if snap.status.muted {
-                                            format!("{} Muted", icon::MICROPHONE_SLASH)
-                                        } else {
-                                            format!("{} Mic", icon::MICROPHONE)
-                                        })
-                                        .color(if snap.status.muted { red } else { Color::WHITE }),
+                        });
+                    });
+                    ui.add_space(6.);
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt(self.page as u8)
+                    .stick_to_bottom(self.page == Page::Chat)
+                    .show(ui, |ui| match self.page {
+                        Page::Connect => {
+                            m_card(ui, &p, |ui| {
+                                ui.label(
+                                    Text::new(self.i18n.t("Connect to Server"))
+                                        .size(19.)
+                                        .strong()
+                                        .color(ink),
+                                );
+                                ui.add_space(6.);
+                                ui.horizontal(|ui| {
+                                    if m_pill(
+                                        ui,
+                                        &p,
+                                        self.protocol == Protocol::Caber,
+                                        "Caber (QUIC)",
                                     )
                                     .clicked()
-                                {
-                                    let _ = self.tx.send(Cmd::ToggleMute);
-                                }
-                                if ui
-                                    .button(
-                                        Text::new(if snap.status.deafened {
-                                            format!("{} Deaf", icon::SPEAKER_SLASH)
-                                        } else {
-                                            format!("{} Sound", icon::HEADPHONES)
-                                        })
-                                        .color(
-                                            if snap.status.deafened {
-                                                red
-                                            } else {
-                                                Color::WHITE
-                                            },
-                                        ),
+                                    {
+                                        self.protocol = Protocol::Caber;
+                                    }
+                                    if m_pill(
+                                        ui,
+                                        &p,
+                                        self.protocol == Protocol::TeamSpeak,
+                                        "TeamSpeak 3",
                                     )
                                     .clicked()
+                                    {
+                                        self.protocol = Protocol::TeamSpeak;
+                                    }
+                                });
+                                ui.add_space(6.);
+                                ui.colored_label(dim, self.i18n.t("Server address"));
+                                if field(
+                                    ui,
+                                    0,
+                                    &mut self.address,
+                                    if self.protocol == Protocol::TeamSpeak {
+                                        "ts.example.org:9987"
+                                    } else {
+                                        "voice.example.org:9987"
+                                    },
+                                    &mut self.error,
+                                ) && ts3::looks_like_ts_address(&self.address)
                                 {
-                                    let _ = self.tx.send(Cmd::ToggleDeafen);
+                                    self.protocol = Protocol::TeamSpeak;
                                 }
+                                ui.colored_label(dim, self.i18n.t("Nickname"));
+                                field(ui, 1, &mut self.nick, "Nickname", &mut self.error);
+                                ui.colored_label(dim, self.i18n.t("Server password (optional)"));
+                                field(ui, 2, &mut self.password, "Optional", &mut self.error);
+                                if self.protocol == Protocol::Caber {
+                                    ui.colored_label(
+                                        dim,
+                                        self.i18n.t("Certificate fingerprint · BLAKE3"),
+                                    );
+                                    field(
+                                        ui,
+                                        3,
+                                        &mut self.fingerprint,
+                                        "Optional",
+                                        &mut self.error,
+                                    );
+                                }
+                                ui.colored_label(dim, self.i18n.t("Bookmark name"));
+                                field(ui, 4, &mut self.bookmark_name, "Optional", &mut self.error);
+                                ui.add_space(10.);
                                 if ui
-                                    .button(
-                                        Text::new(format!("{} Away", icon::MOON)).color(
-                                            if snap.status.away { red } else { Color::WHITE },
-                                        ),
-                                    )
-                                    .clicked()
-                                {
-                                    let _ = self.tx.send(Cmd::ToggleAway);
-                                }
-                            });
-                            if snap.microphone && self.voice_mode == Activation::PushToTalk {
-                                let ptt_btn =
-                                    ui.add_sized(
-                                        [ui.available_width(), 52.],
+                                    .add_sized(
+                                        [ui.available_width(), 48.],
                                         egui::Button::new(
-                                            Text::new(if snap.ptt {
-                                                "Speaking…"
-                                            } else {
-                                                self.i18n.t("Hold PTT")
-                                            })
+                                            Text::new(format!(
+                                                "{}  {}",
+                                                icon::PLUG,
+                                                self.i18n.t("Connect")
+                                            ))
                                             .strong()
                                             .color(Color::WHITE),
                                         )
-                                        .fill(if snap.ptt { green } else { primary_fill }),
-                                    );
-                                let down = ptt_btn.is_pointer_button_down_on();
-                                if down != self.ptt_held {
-                                    self.ptt_held = down;
-                                    let _ = self.tx.send(Cmd::Ptt(down));
-                                }
-                            }
-                            ui.separator();
-                            let mut by_channel: BTreeMap<u32, Vec<_>> = BTreeMap::new();
-                            for m in state.members.values() {
-                                by_channel.entry(m.channel).or_default().push(m);
-                            }
-                            let mut chans: Vec<_> = state.channels.values().collect();
-                            chans.sort_by_key(|c| (c.parent.unwrap_or(0), c.order, c.id));
-                            for ch in chans {
-                                let inside = state.me().is_some_and(|m| m.channel == ch.id);
-                                let color = if inside { mint } else { rgb(self.palette.ink) };
-                                if ui
-                                    .button(
-                                        Text::new(format!("{}  {}", icon::SPEAKER_HIGH, ch.name))
-                                            .color(color),
+                                        .fill(primary_fill)
+                                        .stroke(Stroke::new(1.0_f32, accent))
+                                        .corner_radius(CornerRadius::same(10)),
                                     )
                                     .clicked()
                                 {
-                                    let _ = self.tx.send(Cmd::Packet(C::Join {
-                                        channel: ch.id,
-                                        password: None,
-                                    }));
+                                    self.start_connect();
                                 }
-                                if let Some(members) = by_channel.get(&ch.id) {
-                                    for m in members {
-                                        let talking = snap.speaking.contains(&m.session);
+                                if snap.state.is_some() {
+                                    ui.add_space(6.);
+                                    if ui
+                                        .add_sized(
+                                            [ui.available_width(), 42.],
+                                            egui::Button::new(
+                                                Text::new(format!(
+                                                    "{}  {}",
+                                                    icon::POWER,
+                                                    self.i18n.t("Disconnect")
+                                                ))
+                                                .color(red)
+                                                .strong(),
+                                            )
+                                            .fill(Color::from_rgba_unmultiplied(
+                                                red.r(),
+                                                red.g(),
+                                                red.b(),
+                                                28,
+                                            ))
+                                            .stroke(Stroke::new(1.0_f32, red))
+                                            .corner_radius(CornerRadius::same(10)),
+                                        )
+                                        .clicked()
+                                    {
+                                        let _ = self.tx.send(Cmd::Disconnect);
+                                    }
+                                }
+                            });
+                            if !self.prefs.servers.is_empty() {
+                                ui.add_space(10.);
+                                ui.label(
+                                    Text::new(self.i18n.t("Bookmarks"))
+                                        .size(16.)
+                                        .strong()
+                                        .color(mint),
+                                );
+                                ui.add_space(4.);
+                                for (name, bm) in self.prefs.servers.clone() {
+                                    m_card(ui, &p, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.add_space(20.);
-                                            ui.colored_label(
-                                                if talking { green } else { dim },
-                                                format!("{}  {}", icon::USER, m.nick),
+                                            let (pl, pc) = match bm.protocol {
+                                                Protocol::Caber => ("Caber", accent),
+                                                Protocol::TeamSpeak => ("TS3", mint),
+                                            };
+                                            m_badge(ui, pl, pc);
+                                            ui.vertical(|ui| {
+                                                ui.label(Text::new(&name).strong().color(ink));
+                                                ui.colored_label(dim, &bm.address);
+                                            });
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui.button(icon::PLUG).clicked() {
+                                                        self.address = bm.address;
+                                                        self.nick = bm.nick;
+                                                        self.fingerprint = bm.fingerprint;
+                                                        self.protocol = bm.protocol;
+                                                        self.bookmark_name = name;
+                                                        self.start_connect();
+                                                    }
+                                                },
                                             );
                                         });
-                                    }
+                                    });
+                                    ui.add_space(6.);
                                 }
                             }
-                        } else {
-                            ui.label(&snap.banner);
                         }
-                    }
-                    Page::Chat => {
-                        if let Some(state) = &snap.state {
-                            for (sender, _chat, text, _) in &state.history {
-                                let who = state
-                                    .members
-                                    .get(sender)
-                                    .map_or("Server", |m| m.nick.as_str());
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.colored_label(mint, format!("{who}:"));
-                                    ui.label(text);
+                        Page::Channels => {
+                            if let Some(pin) = &snap.pin_prompt {
+                                m_card(ui, &p, |ui| {
+                                    ui.colored_label(mint, "Verify server BLAKE3 fingerprint:");
+                                    ui.monospace(pin);
+                                    ui.add_space(6.);
+                                    if ui
+                                        .add_sized(
+                                            [ui.available_width(), 44.],
+                                            egui::Button::new(
+                                                Text::new("Trust & Connect")
+                                                    .color(Color::WHITE)
+                                                    .strong(),
+                                            )
+                                            .fill(primary_fill)
+                                            .corner_radius(CornerRadius::same(10)),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.fingerprint = pin.clone();
+                                        self.start_connect();
+                                    }
+                                });
+                                ui.add_space(8.);
+                            }
+                            if let Some(state) = &snap.state {
+                                m_card(ui, &p, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            Text::new(&state.name).size(18.).strong().color(ink),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.colored_label(
+                                                    dim,
+                                                    format!(
+                                                        "{} {}/{}",
+                                                        icon::USERS,
+                                                        state.members.len(),
+                                                        state.slots
+                                                    ),
+                                                );
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(8.);
+                                    ui.columns(3, |cols| {
+                                        let btns = [
+                                            (
+                                                if snap.status.muted {
+                                                    format!("{} Muted", icon::MICROPHONE_SLASH)
+                                                } else {
+                                                    format!("{} Mic", icon::MICROPHONE)
+                                                },
+                                                snap.status.muted,
+                                                Cmd::ToggleMute,
+                                            ),
+                                            (
+                                                if snap.status.deafened {
+                                                    format!("{} Deaf", icon::SPEAKER_SLASH)
+                                                } else {
+                                                    format!("{} Sound", icon::HEADPHONES)
+                                                },
+                                                snap.status.deafened,
+                                                Cmd::ToggleDeafen,
+                                            ),
+                                            (
+                                                format!("{} Away", icon::MOON),
+                                                snap.status.away,
+                                                Cmd::ToggleAway,
+                                            ),
+                                        ];
+                                        for (i, (label, off, cmd)) in btns.into_iter().enumerate() {
+                                            let fill = if off {
+                                                Color::from_rgba_unmultiplied(
+                                                    red.r(),
+                                                    red.g(),
+                                                    red.b(),
+                                                    32,
+                                                )
+                                            } else {
+                                                rgb(p.btn_inactive)
+                                            };
+                                            let stroke = if off {
+                                                Stroke::new(1.0_f32, red)
+                                            } else {
+                                                Stroke::new(1.0_f32, rgb(p.border))
+                                            };
+                                            if cols[i]
+                                                .add_sized(
+                                                    [cols[i].available_width(), 42.],
+                                                    egui::Button::new(
+                                                        Text::new(label).color(if off {
+                                                            red
+                                                        } else {
+                                                            ink
+                                                        }),
+                                                    )
+                                                    .fill(fill)
+                                                    .stroke(stroke)
+                                                    .corner_radius(CornerRadius::same(10)),
+                                                )
+                                                .clicked()
+                                            {
+                                                let _ = self.tx.send(cmd);
+                                            }
+                                        }
+                                    });
+                                    if snap.microphone && self.voice_mode == Activation::PushToTalk
+                                    {
+                                        ui.add_space(8.);
+                                        let ptt_btn = ui.add_sized(
+                                            [ui.available_width(), 56.],
+                                            egui::Button::new(
+                                                Text::new(if snap.ptt {
+                                                    format!("{}  Speaking…", icon::WAVEFORM)
+                                                } else {
+                                                    format!(
+                                                        "{}  {}",
+                                                        icon::WAVEFORM,
+                                                        self.i18n.t("Hold PTT")
+                                                    )
+                                                })
+                                                .strong()
+                                                .size(17.)
+                                                .color(Color::WHITE),
+                                            )
+                                            .fill(if snap.ptt {
+                                                Color::from_rgb(42, 138, 102)
+                                            } else {
+                                                primary_fill
+                                            })
+                                            .stroke(Stroke::new(
+                                                1.5_f32,
+                                                if snap.ptt { green } else { accent },
+                                            ))
+                                            .corner_radius(CornerRadius::same(12)),
+                                        );
+                                        let down = ptt_btn.is_pointer_button_down_on();
+                                        if down != self.ptt_held {
+                                            self.ptt_held = down;
+                                            let _ = self.tx.send(Cmd::Ptt(down));
+                                        }
+                                    }
+                                });
+                                ui.add_space(8.);
+                                let mut by_channel: BTreeMap<u32, Vec<_>> = BTreeMap::new();
+                                for m in state.members.values() {
+                                    by_channel.entry(m.channel).or_default().push(m);
+                                }
+                                let mut chans: Vec<_> = state.channels.values().collect();
+                                chans.sort_by_key(|c| (c.parent.unwrap_or(0), c.order, c.id));
+                                for ch in chans {
+                                    let inside = state.me().is_some_and(|m| m.channel == ch.id);
+                                    let members = by_channel.get(&ch.id);
+                                    let count = members.map_or(0, Vec::len);
+                                    egui::Frame::NONE
+                                        .fill(if inside {
+                                            rgb(p.selection)
+                                        } else {
+                                            rgb(p.faint_bg)
+                                        })
+                                        .stroke(Stroke::new(
+                                            1.0_f32,
+                                            if inside { mint } else { rgb(p.border) },
+                                        ))
+                                        .corner_radius(CornerRadius::same(10))
+                                        .inner_margin(egui::Margin::symmetric(12, 8))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                let glyph = if ch.locked {
+                                                    icon::LOCK
+                                                } else {
+                                                    icon::SPEAKER_HIGH
+                                                };
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            Text::new(format!(
+                                                                "{glyph}  {}",
+                                                                ch.name
+                                                            ))
+                                                            .color(if inside { mint } else { ink })
+                                                            .strong(),
+                                                        )
+                                                        .frame(false),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    let _ = self.tx.send(Cmd::Packet(C::Join {
+                                                        channel: ch.id,
+                                                        password: None,
+                                                    }));
+                                                }
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        m_badge(
+                                                            ui,
+                                                            &count.to_string(),
+                                                            if inside { mint } else { dim },
+                                                        );
+                                                    },
+                                                );
+                                            });
+                                            if let Some(list) = members {
+                                                for m in list {
+                                                    let talking =
+                                                        snap.speaking.contains(&m.session);
+                                                    let mglyph = if talking {
+                                                        icon::WAVEFORM
+                                                    } else if m.status.away {
+                                                        icon::MOON
+                                                    } else if m.status.deafened {
+                                                        icon::SPEAKER_SLASH
+                                                    } else if m.status.muted {
+                                                        icon::MICROPHONE_SLASH
+                                                    } else {
+                                                        icon::USER
+                                                    };
+                                                    ui.horizontal(|ui| {
+                                                        ui.add_space(16.);
+                                                        ui.colored_label(
+                                                            if talking { green } else { dim },
+                                                            format!("{mglyph}  {}", m.nick),
+                                                        );
+                                                    });
+                                                }
+                                            }
+                                        });
+                                    ui.add_space(6.);
+                                }
+                            } else {
+                                m_card(ui, &p, |ui| {
+                                    ui.colored_label(dim, &snap.banner);
                                 });
                             }
-                            ui.separator();
-                            ui.horizontal(|ui| {
-                                field(
-                                    ui,
-                                    5,
-                                    &mut self.chat_draft,
-                                    self.i18n.t("Type a message..."),
-                                    &mut self.error,
-                                );
-                                if (ui.button("Send").clicked() || send_chat)
-                                    && !self.chat_draft.trim().is_empty()
-                                    && state.me().is_some()
-                                {
-                                    let raw = std::mem::take(&mut self.chat_draft);
-                                    let room_id = state.me().unwrap().channel;
-                                    let mod_ctx = ModContext {
-                                        nick: state.me().map_or("", |m| m.nick.as_str()),
-                                        channel: state.room().map_or("", |r| r.name.as_str()),
-                                        server: &state.name,
-                                        args: "",
-                                    };
-                                    if let Some(act) = self.mods.run_command(&raw, &mod_ctx) {
-                                        match act {
-                                            ModAction::Chat(m) => {
-                                                let _ = self.tx.send(Cmd::Packet(C::Message(
-                                                    Chat::Channel(room_id),
-                                                    m,
-                                                )));
+                        }
+                        Page::Chat => {
+                            if let Some(state) = &snap.state {
+                                ui.horizontal(|ui| {
+                                    let ch_name = state
+                                        .room()
+                                        .map_or("Channel".to_owned(), |r| format!("#{}", r.name));
+                                    if m_pill(ui, &p, !self.chat_server, &ch_name).clicked() {
+                                        self.chat_server = false;
+                                    }
+                                    if m_pill(ui, &p, self.chat_server, "Server").clicked() {
+                                        self.chat_server = true;
+                                    }
+                                });
+                                ui.add_space(6.);
+                                m_card(ui, &p, |ui| {
+                                    if state.history.is_empty() {
+                                        ui.colored_label(
+                                            dim,
+                                            "No messages yet. Start chatting below.",
+                                        );
+                                    }
+                                    for (sender, target, text, time) in &state.history {
+                                        let who = state.sender_name(*sender);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.colored_label(
+                                                dim,
+                                                Text::new(format!(
+                                                    "{:02}:{:02}",
+                                                    time / 3_600_000 % 24,
+                                                    time / 60_000 % 60
+                                                ))
+                                                .monospace()
+                                                .size(12.5),
+                                            );
+                                            match target {
+                                                Chat::Server => m_badge(ui, "Server", accent),
+                                                Chat::Private(_) => m_badge(ui, "PM", green),
+                                                Chat::Channel(_) => {}
                                             }
-                                            ModAction::Rename(n) => {
-                                                let _ = self.tx.send(Cmd::Packet(C::Rename(n)));
+                                            ui.label(
+                                                Text::new(format!("{who}:"))
+                                                    .color(if *sender == state.session {
+                                                        mint
+                                                    } else {
+                                                        green
+                                                    })
+                                                    .strong(),
+                                            );
+                                            ui.label(Text::new(text).color(ink));
+                                        });
+                                    }
+                                });
+                                ui.add_space(8.);
+                                ui.horizontal(|ui| {
+                                    field(
+                                        ui,
+                                        5,
+                                        &mut self.chat_draft,
+                                        if self.chat_server {
+                                            "Message Server…"
+                                        } else {
+                                            self.i18n.t("Type a message...")
+                                        },
+                                        &mut self.error,
+                                    );
+                                    if (ui
+                                        .add_sized(
+                                            [72., 40.],
+                                            egui::Button::new(
+                                                Text::new(icon::PAPER_PLANE_RIGHT)
+                                                    .color(Color::WHITE)
+                                                    .strong(),
+                                            )
+                                            .fill(primary_fill)
+                                            .corner_radius(CornerRadius::same(10)),
+                                        )
+                                        .clicked()
+                                        || send_chat)
+                                        && !self.chat_draft.trim().is_empty()
+                                        && state.me().is_some()
+                                    {
+                                        let raw = std::mem::take(&mut self.chat_draft);
+                                        let room_id = state.me().unwrap().channel;
+                                        let chat_target = if self.chat_server {
+                                            Chat::Server
+                                        } else {
+                                            Chat::Channel(room_id)
+                                        };
+                                        let mod_ctx = ModContext {
+                                            nick: state.me().map_or("", |m| m.nick.as_str()),
+                                            channel: state.room().map_or("", |r| r.name.as_str()),
+                                            server: &state.name,
+                                            args: "",
+                                        };
+                                        if let Some(act) = self.mods.run_command(&raw, &mod_ctx) {
+                                            match act {
+                                                ModAction::Chat(m) => {
+                                                    let _ = self.tx.send(Cmd::Packet(C::Message(
+                                                        chat_target,
+                                                        m,
+                                                    )));
+                                                }
+                                                ModAction::Rename(n) => {
+                                                    let _ = self.tx.send(Cmd::Packet(C::Rename(n)));
+                                                }
+                                                ModAction::Log(_) => {}
                                             }
-                                            ModAction::Log(_) => {}
+                                        } else {
+                                            let _ = self
+                                                .tx
+                                                .send(Cmd::Packet(C::Message(chat_target, raw)));
                                         }
-                                    } else {
-                                        let _ = self.tx.send(Cmd::Packet(C::Message(
-                                            Chat::Channel(room_id),
-                                            raw,
-                                        )));
+                                    }
+                                });
+                            } else {
+                                m_card(ui, &p, |ui| {
+                                    if snap.logs.is_empty() {
+                                        ui.colored_label(dim, "Connect to a server to open chat.");
+                                    }
+                                    for line in &snap.logs {
+                                        ui.colored_label(dim, line);
+                                    }
+                                });
+                            }
+                        }
+                        Page::Settings => {
+                            m_card(ui, &p, |ui| {
+                                ui.label(
+                                    Text::new(format!(
+                                        "{}  {}",
+                                        icon::GLOBE,
+                                        self.i18n.t("Language")
+                                    ))
+                                    .size(16.)
+                                    .strong()
+                                    .color(mint),
+                                );
+                                ui.add_space(6.);
+                                let langs = self.i18n.available();
+                                let cur = self.i18n.current.clone();
+                                ui.horizontal_wrapped(|ui| {
+                                    for (code, name) in langs {
+                                        if m_pill(ui, &p, code == cur, &name).clicked() {
+                                            self.prefs.language = code.clone();
+                                            self.i18n.set_language(&code);
+                                            self.save_prefs();
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(8.);
+                            m_card(ui, &p, |ui| {
+                                ui.label(
+                                    Text::new(format!("{}  Voice & Audio", icon::MICROPHONE))
+                                        .size(16.)
+                                        .strong()
+                                        .color(mint),
+                                );
+                                ui.add_space(6.);
+                                ui.horizontal(|ui| {
+                                    if m_pill(
+                                        ui,
+                                        &p,
+                                        self.voice_mode == Activation::PushToTalk,
+                                        "PTT",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.voice_mode = Activation::PushToTalk;
+                                    }
+                                    if m_pill(ui, &p, self.voice_mode == Activation::Vad, "VAD")
+                                        .clicked()
+                                    {
+                                        self.voice_mode = Activation::Vad;
+                                    }
+                                    if m_pill(
+                                        ui,
+                                        &p,
+                                        self.voice_mode == Activation::Continuous,
+                                        "Open",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.voice_mode = Activation::Continuous;
+                                    }
+                                });
+                                ui.checkbox(&mut self.denoise, "RNNoise suppression");
+                                if self.voice_mode == Activation::Vad {
+                                    ui.add(
+                                        egui::Slider::new(&mut self.threshold, -80.0..=-5.0)
+                                            .text("VAD dBFS"),
+                                    );
+                                }
+                                ui.add_space(6.);
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), 44.],
+                                        egui::Button::new(
+                                            Text::new(self.i18n.t("Apply"))
+                                                .color(Color::WHITE)
+                                                .strong(),
+                                        )
+                                        .fill(primary_fill)
+                                        .corner_radius(CornerRadius::same(10)),
+                                    )
+                                    .clicked()
+                                {
+                                    let _ = self.tx.send(Cmd::SetAudio {
+                                        mode: self.voice_mode,
+                                        denoise: self.denoise,
+                                        threshold: self.threshold,
+                                    });
+                                }
+                            });
+                            ui.add_space(8.);
+                            m_card(ui, &p, |ui| {
+                                ui.label(
+                                    Text::new(format!(
+                                        "{}  {}",
+                                        icon::PAINT_BRUSH,
+                                        self.i18n.t("Mods & Themes")
+                                    ))
+                                    .size(16.)
+                                    .strong()
+                                    .color(mint),
+                                );
+                                ui.add_space(6.);
+                                let mut reload = false;
+                                let mut save_mods = false;
+                                if ui.button(self.i18n.t("Create Sample Mod")).clicked() {
+                                    let _ = self.mods.create_sample_mod();
+                                    reload = true;
+                                }
+                                for m in &mut self.mods.mods {
+                                    if ui.checkbox(&mut m.enabled, &m.manifest.name).changed() {
+                                        if m.enabled {
+                                            self.prefs.disabled_mods.remove(&m.manifest.id);
+                                        } else {
+                                            self.prefs.disabled_mods.insert(m.manifest.id.clone());
+                                        }
+                                        save_mods = true;
+                                        reload = true;
                                     }
                                 }
-                            });
-                        } else {
-                            for line in &snap.logs {
-                                ui.label(line);
-                            }
-                        }
-                    }
-                    Page::Settings => {
-                        ui.heading(self.i18n.t("Language"));
-                        let langs = self.i18n.available();
-                        let cur = self.i18n.current.clone();
-                        for (code, name) in langs {
-                            if ui.selectable_label(code == cur, name).clicked() {
-                                self.prefs.language = code.clone();
-                                self.i18n.set_language(&code);
-                                self.save_prefs();
-                            }
-                        }
-                        ui.separator();
-                        ui.heading("Voice");
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut self.voice_mode, Activation::PushToTalk, "PTT");
-                            ui.radio_value(&mut self.voice_mode, Activation::Vad, "VAD");
-                            ui.radio_value(&mut self.voice_mode, Activation::Continuous, "Open");
-                        });
-                        ui.checkbox(&mut self.denoise, "RNNoise suppression");
-                        if self.voice_mode == Activation::Vad {
-                            ui.add(
-                                egui::Slider::new(&mut self.threshold, -80.0..=-5.0)
-                                    .text("VAD dBFS"),
-                            );
-                        }
-                        if ui.button(self.i18n.t("Apply")).clicked() {
-                            let _ = self.tx.send(Cmd::SetAudio {
-                                mode: self.voice_mode,
-                                denoise: self.denoise,
-                                threshold: self.threshold,
-                            });
-                        }
-                        ui.separator();
-                        ui.heading(self.i18n.t("Mods & Themes"));
-                        let mut reload = false;
-                        let mut save_mods = false;
-                        if ui.button(self.i18n.t("Create Sample Mod")).clicked() {
-                            let _ = self.mods.create_sample_mod();
-                            reload = true;
-                        }
-                        for m in &mut self.mods.mods {
-                            if ui.checkbox(&mut m.enabled, &m.manifest.name).changed() {
-                                if m.enabled {
-                                    self.prefs.disabled_mods.remove(&m.manifest.id);
-                                } else {
-                                    self.prefs.disabled_mods.insert(m.manifest.id.clone());
+                                if save_mods {
+                                    self.save_prefs();
                                 }
-                                save_mods = true;
-                                reload = true;
-                            }
+                                if reload {
+                                    self.reload_mods(ctx);
+                                }
+                            });
+                            ui.add_space(8.);
+                            m_card(ui, &p, |ui| {
+                                ui.colored_label(dim, format!("UID: {}", self.uid));
+                            });
                         }
-                        if save_mods {
-                            self.save_prefs();
-                        }
-                        if reload {
-                            self.reload_mods(ctx);
-                        }
-                        ui.separator();
-                        ui.colored_label(dim, format!("UID: {}", self.uid));
-                    }
-                });
-        });
+                    });
+            });
     }
 }
 

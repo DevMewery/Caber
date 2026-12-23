@@ -9,7 +9,8 @@ use caber_audio::{
 };
 use caber_client::media::Media;
 use caber_proto::packets::Profile;
-use eframe::egui;
+use eframe::egui::{self, Color32 as Color, CornerRadius, RichText as Text, Stroke};
+use egui_phosphor::regular as icon;
 use global_hotkey::hotkey::HotKey;
 use serde::{Deserialize, Serialize};
 
@@ -49,7 +50,7 @@ impl Devices {
                 .map(name)
                 .unwrap_or_else(|| format!("Unavailable: {id}")),
         };
-        ui.label(label);
+        ui.label(Text::new(label).color(super::DIM).size(12.5));
         egui::ComboBox::from_id_salt(label)
             .width(ui.available_width())
             .truncate()
@@ -66,6 +67,135 @@ impl Devices {
                 }
             });
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum SettingsTab {
+    #[default]
+    Audio,
+    Hotkeys,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HotkeySlot {
+    Ptt,
+    Mute,
+    Deafen,
+    Away,
+    NextServer,
+}
+
+fn egui_key_to_hotkey_name(key: egui::Key) -> Option<&'static str> {
+    use egui::Key as K;
+    Some(match key {
+        K::A => "A",
+        K::B => "B",
+        K::C => "C",
+        K::D => "D",
+        K::E => "E",
+        K::F => "F",
+        K::G => "G",
+        K::H => "H",
+        K::I => "I",
+        K::J => "J",
+        K::K => "K",
+        K::L => "L",
+        K::M => "M",
+        K::N => "N",
+        K::O => "O",
+        K::P => "P",
+        K::Q => "Q",
+        K::R => "R",
+        K::S => "S",
+        K::T => "T",
+        K::U => "U",
+        K::V => "V",
+        K::W => "W",
+        K::X => "X",
+        K::Y => "Y",
+        K::Z => "Z",
+        K::Num0 => "0",
+        K::Num1 => "1",
+        K::Num2 => "2",
+        K::Num3 => "3",
+        K::Num4 => "4",
+        K::Num5 => "5",
+        K::Num6 => "6",
+        K::Num7 => "7",
+        K::Num8 => "8",
+        K::Num9 => "9",
+        K::F1 => "F1",
+        K::F2 => "F2",
+        K::F3 => "F3",
+        K::F4 => "F4",
+        K::F5 => "F5",
+        K::F6 => "F6",
+        K::F7 => "F7",
+        K::F8 => "F8",
+        K::F9 => "F9",
+        K::F10 => "F10",
+        K::F11 => "F11",
+        K::F12 => "F12",
+        K::F13 => "F13",
+        K::F14 => "F14",
+        K::F15 => "F15",
+        K::F16 => "F16",
+        K::F17 => "F17",
+        K::F18 => "F18",
+        K::F19 => "F19",
+        K::F20 => "F20",
+        K::F21 => "F21",
+        K::F22 => "F22",
+        K::F23 => "F23",
+        K::F24 => "F24",
+        K::Space => "Space",
+        K::Tab => "Tab",
+        K::Enter => "Enter",
+        K::Backspace => "Backspace",
+        K::Delete => "Delete",
+        K::Insert => "Insert",
+        K::Home => "Home",
+        K::End => "End",
+        K::PageUp => "PageUp",
+        K::PageDown => "PageDown",
+        K::ArrowUp => "ArrowUp",
+        K::ArrowDown => "ArrowDown",
+        K::ArrowLeft => "ArrowLeft",
+        K::ArrowRight => "ArrowRight",
+        K::Minus => "Minus",
+        K::Equals => "Equal",
+        K::OpenBracket => "BracketLeft",
+        K::CloseBracket => "BracketRight",
+        K::Semicolon => "Semicolon",
+        K::Quote => "Quote",
+        K::Comma => "Comma",
+        K::Period => "Period",
+        K::Slash => "Slash",
+        K::Backslash => "Backslash",
+        K::Backtick => "Backquote",
+        _ => return None,
+    })
+}
+
+fn format_captured_hotkey(modifiers: egui::Modifiers, key: egui::Key) -> Option<String> {
+    let key_name = egui_key_to_hotkey_name(key)?;
+    let mut parts = Vec::with_capacity(4);
+    if modifiers.ctrl {
+        parts.push("Ctrl");
+    }
+    if modifiers.alt {
+        parts.push("Alt");
+    }
+    if modifiers.shift {
+        parts.push("Shift");
+    }
+    if modifiers.mac_cmd {
+        parts.push("Super");
+    }
+    parts.push(key_name);
+    let spec = parts.join("+");
+    spec.parse::<HotKey>().ok()?;
+    Some(spec)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -85,6 +215,10 @@ pub(super) struct Settings {
     monitor: bool,
     #[serde(skip)]
     devices: Option<Arc<OnceLock<Devices>>>,
+    #[serde(skip)]
+    pub(super) tab: SettingsTab,
+    #[serde(skip)]
+    capturing: Option<HotkeySlot>,
 }
 
 impl Default for Settings {
@@ -103,11 +237,16 @@ impl Default for Settings {
             next_server_key: String::new(),
             monitor: false,
             devices: None,
+            tab: SettingsTab::Audio,
+            capturing: None,
         }
     }
 }
 
 impl Settings {
+    pub(super) fn is_capturing(&self) -> bool {
+        self.capturing.is_some()
+    }
     pub(super) fn hotkeys(&self) -> crate::desktop::Hotkeys {
         crate::desktop::Hotkeys {
             ptt: self.ptt.clone(),
@@ -179,123 +318,325 @@ impl Settings {
         Ok((running, media))
     }
 
+    fn slot_mut(&mut self, slot: HotkeySlot) -> &mut String {
+        match slot {
+            HotkeySlot::Ptt => &mut self.ptt,
+            HotkeySlot::Mute => &mut self.mute_key,
+            HotkeySlot::Deafen => &mut self.deafen_key,
+            HotkeySlot::Away => &mut self.away_key,
+            HotkeySlot::NextServer => &mut self.next_server_key,
+        }
+    }
+
+    fn poll_key_capture(&mut self, ctx: &egui::Context) {
+        let Some(slot) = self.capturing else {
+            return;
+        };
+        let captured = ctx.input(|i| {
+            for ev in &i.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = ev
+                {
+                    if *key == egui::Key::Escape {
+                        return Some(None);
+                    }
+                    if let Some(spec) = format_captured_hotkey(*modifiers, *key) {
+                        return Some(Some(spec));
+                    }
+                }
+            }
+            None
+        });
+        if let Some(result) = captured {
+            if let Some(spec) = result {
+                *self.slot_mut(slot) = spec;
+            }
+            self.capturing = None;
+        }
+    }
+
+    fn hotkey_row(&mut self, ui: &mut egui::Ui, slot: HotkeySlot, glyph: &str, label: &str) {
+        let active = self.capturing == Some(slot);
+        let current = self.slot_mut(slot).clone();
+        ui.horizontal(|ui| {
+            ui.colored_label(super::MINT, Text::new(glyph).size(15.));
+            ui.label(Text::new(label).color(super::INK));
+        });
+        ui.horizontal(|ui| {
+            let (btn_text, fill, stroke) = if active {
+                (
+                    Text::new("Press any key… (Esc)")
+                        .color(Color::WHITE)
+                        .strong(),
+                    super::ACCENT,
+                    Stroke::new(1.5_f32, super::MINT),
+                )
+            } else if current.is_empty() {
+                (
+                    Text::new("Click to bind").color(super::DIM),
+                    Color::from_rgb(22, 34, 48),
+                    Stroke::new(1.0_f32, Color::from_rgb(44, 66, 84)),
+                )
+            } else {
+                (
+                    Text::new(&current).color(super::MINT).strong().monospace(),
+                    Color::from_rgb(24, 44, 62),
+                    Stroke::new(1.0_f32, Color::from_rgb(56, 118, 156)),
+                )
+            };
+            let btn = egui::Button::new(btn_text)
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(6))
+                .min_size(egui::vec2(185.0, 28.0));
+            if ui
+                .add(btn)
+                .on_hover_text("Click and press any key or shortcut")
+                .clicked()
+            {
+                self.capturing = if active { None } else { Some(slot) };
+            }
+            if !current.is_empty()
+                && super::tool(ui, icon::X, "Clear binding", super::DIM).clicked()
+            {
+                self.slot_mut(slot).clear();
+                if active {
+                    self.capturing = None;
+                }
+            }
+        });
+        ui.end_row();
+    }
+
     pub(super) fn show(
         &mut self,
         ctx: &egui::Context,
         open: &mut bool,
         metrics: Option<(f32, u64, u64)>,
     ) -> bool {
+        if !*open {
+            self.capturing = None;
+            return false;
+        }
+        self.poll_key_capture(ctx);
         let mut apply = false;
-        egui::Window::new("Audio Settings")
+        egui::Window::new(format!("{}  Audio & Hotkeys", icon::SLIDERS_HORIZONTAL))
             .open(open)
-            .default_width(460.0)
+            .collapsible(false)
+            .default_width(500.0)
             .default_height(520.0)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.strong("Audio Devices");
-                let scan = self.devices.get_or_insert_with(|| Devices::scan(ctx.clone()));
-                if let Some(list) = scan.get() {
-                    list.picker(ui, "Microphone", &mut self.input, true);
-                    list.picker(ui, "Output device", &mut self.output, false);
-                    if !list.errors.is_empty() {
-                        ui.collapsing("Device scan errors", |ui| {
-                            for error in &list.errors {
-                                ui.label(error);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.horizontal(|ui| {
+                    let audio_sel = self.tab == SettingsTab::Audio;
+                    let keys_sel = self.tab == SettingsTab::Hotkeys;
+                    if super::pill_tab(
+                        ui,
+                        audio_sel,
+                        &format!("{}  Audio & Voice", icon::MICROPHONE),
+                    )
+                    .clicked()
+                    {
+                        self.tab = SettingsTab::Audio;
+                        self.capturing = None;
+                    }
+                    if super::pill_tab(
+                        ui,
+                        keys_sel,
+                        &format!("{}  Fast Keybinds", icon::KEYBOARD),
+                    )
+                    .clicked()
+                    {
+                        self.tab = SettingsTab::Hotkeys;
+                    }
+                });
+                ui.separator();
+
+                match self.tab {
+                    SettingsTab::Audio => {
+                        super::card(ui, |ui| {
+                            ui.label(
+                                Text::new(format!("{}  Audio Devices", icon::HEADPHONES))
+                                    .size(14.5)
+                                    .strong()
+                                    .color(super::MINT),
+                            );
+                            ui.add_space(4.0);
+                            let scan =
+                                self.devices.get_or_insert_with(|| Devices::scan(ctx.clone()));
+                            if let Some(list) = scan.get() {
+                                list.picker(ui, "Microphone", &mut self.input, true);
+                                ui.add_space(4.0);
+                                list.picker(ui, "Output device", &mut self.output, false);
+                                if !list.errors.is_empty() {
+                                    ui.collapsing("Device scan errors", |ui| {
+                                        for error in &list.errors {
+                                            ui.colored_label(super::RED, error);
+                                        }
+                                    });
+                                }
+                                ui.add_space(4.0);
+                                if ui
+                                    .button(format!("{}  Refresh devices", icon::ARROWS_CLOCKWISE))
+                                    .clicked()
+                                {
+                                    *scan = Devices::scan(ctx.clone());
+                                }
+                            } else {
+                                ui.colored_label(super::DIM, "Scanning audio devices…");
+                            }
+                        });
+
+                        super::card(ui, |ui| {
+                            ui.label(
+                                Text::new(format!("{}  Voice Transmission", icon::WAVEFORM))
+                                    .size(14.5)
+                                    .strong()
+                                    .color(super::MINT),
+                            );
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.radio_value(&mut self.mode, Mode::Ptt, "Push-to-Talk (PTT)");
+                                ui.radio_value(&mut self.mode, Mode::Vad, "Voice Activity (VAD)");
+                                ui.radio_value(&mut self.mode, Mode::Continuous, "Continuous");
+                            });
+                            ui.add_enabled(
+                                self.mode == Mode::Vad,
+                                egui::Slider::new(&mut self.threshold, -80.0..=-5.0)
+                                    .text("VAD threshold")
+                                    .suffix(" dBFS")
+                                    .fixed_decimals(0),
+                            );
+                            ui.checkbox(&mut self.denoise, "RNNoise noise suppression");
+                        });
+
+                        super::card(ui, |ui| {
+                            ui.label(
+                                Text::new(format!("{}  Microphone Test", icon::PULSE))
+                                    .size(14.5)
+                                    .strong()
+                                    .color(super::MINT),
+                            );
+                            ui.add_space(4.0);
+                            if let Some((db, errors, dropped)) = metrics {
+                                let level = ((db + 80.0) / 80.0).clamp(0.0, 1.0);
+                                ui.add(
+                                    egui::ProgressBar::new(level)
+                                        .fill(if level > 0.85 {
+                                            super::RED
+                                        } else {
+                                            super::GREEN
+                                        })
+                                        .text(format!("{db:.1} dBFS")),
+                                );
+                                ui.colored_label(
+                                    super::DIM,
+                                    format!("Errors: {errors}   ·   Dropped: {dropped}"),
+                                );
+                                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                            } else {
+                                ui.colored_label(super::DIM, "No signal level data");
+                            }
+                            ui.checkbox(
+                                &mut self.monitor,
+                                "Hear yourself instead of transmitting to server",
+                            );
+                            ui.colored_label(
+                                super::DIM,
+                                "Put on headphones and click Apply to test. Monitor mode is not saved.",
+                            );
+                        });
+                    }
+                    SettingsTab::Hotkeys => {
+                        super::card(ui, |ui| {
+                            ui.label(
+                                Text::new(format!("{}  Quick Keybind Capture", icon::KEYBOARD))
+                                    .size(14.5)
+                                    .strong()
+                                    .color(super::MINT),
+                            );
+                            ui.colored_label(
+                                super::DIM,
+                                "Click any binding below, then press the key or shortcut you want to assign.",
+                            );
+                            ui.add_space(8.0);
+                            egui::Grid::new("hotkeys_grid")
+                                .num_columns(2)
+                                .spacing([16.0, 10.0])
+                                .show(ui, |ui| {
+                                    self.hotkey_row(
+                                        ui,
+                                        HotkeySlot::Ptt,
+                                        icon::WAVEFORM,
+                                        "Push-to-Talk (PTT)",
+                                    );
+                                    self.hotkey_row(
+                                        ui,
+                                        HotkeySlot::Mute,
+                                        icon::MICROPHONE_SLASH,
+                                        "Mute / Unmute Mic",
+                                    );
+                                    self.hotkey_row(
+                                        ui,
+                                        HotkeySlot::Deafen,
+                                        icon::SPEAKER_SLASH,
+                                        "Deafen / Undeafen",
+                                    );
+                                    self.hotkey_row(
+                                        ui,
+                                        HotkeySlot::Away,
+                                        icon::MOON,
+                                        "Toggle Away",
+                                    );
+                                    self.hotkey_row(
+                                        ui,
+                                        HotkeySlot::NextServer,
+                                        icon::ARROWS_LEFT_RIGHT,
+                                        "Next Server Tab",
+                                    );
+                                });
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .button(format!(
+                                        "{}  Reset Defaults",
+                                        icon::ARROW_COUNTER_CLOCKWISE
+                                    ))
+                                    .clicked()
+                                {
+                                    let def = crate::desktop::Hotkeys::default();
+                                    self.ptt = def.ptt;
+                                    self.mute_key = def.mute;
+                                    self.deafen_key = def.deafen;
+                                    self.away_key = def.away;
+                                    self.next_server_key = def.next_server;
+                                    self.capturing = None;
+                                }
+                            });
+                            ui.add_space(4.0);
+                            if cfg!(target_os = "linux")
+                                && std::env::var_os("WAYLAND_DISPLAY").is_some()
+                            {
+                                ui.colored_label(
+                                    super::DIM,
+                                    "Wayland: global shortcuts are requested via the desktop portal on launch.",
+                                );
+                            } else {
+                                ui.colored_label(
+                                    super::DIM,
+                                    "Global hotkeys are saved on Apply and take effect on next restart.",
+                                );
                             }
                         });
                     }
-                    if ui.button("Refresh list").clicked() {
-                        *scan = Devices::scan(ctx.clone());
-                    }
-                } else {
-                    ui.label("Scanning audio devices…");
                 }
-                super::section(ui, "Voice Transmission");
-                ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(&mut self.mode, Mode::Ptt, "Push-to-Talk (PTT)");
-                    ui.radio_value(&mut self.mode, Mode::Vad, "Voice Activity (VAD)");
-                    ui.radio_value(&mut self.mode, Mode::Continuous, "Continuous");
-                });
-                ui.add_enabled(self.mode == Mode::Vad,
-                    egui::Slider::new(&mut self.threshold, -80.0..=-5.0)
-                        .text("VAD threshold").suffix(" dBFS").fixed_decimals(0));
-                ui.checkbox(&mut self.denoise, "RNNoise noise suppression");
-                super::section(ui, "Global Hotkeys");
-                egui::Grid::new("hotkeys_grid")
-                    .num_columns(2)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("Push-to-Talk (PTT)");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.ptt)
-                                .desired_width(170.0)
-                                .hint_text("F8"),
-                        );
-                        ui.end_row();
-                        ui.label("Mute / Unmute Mic");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.mute_key)
-                                .desired_width(170.0)
-                                .hint_text("Ctrl+Shift+M"),
-                        );
-                        ui.end_row();
-                        ui.label("Deafen / Undeafen");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.deafen_key)
-                                .desired_width(170.0)
-                                .hint_text("Ctrl+Shift+D"),
-                        );
-                        ui.end_row();
-                        ui.label("Toggle Away");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.away_key)
-                                .desired_width(170.0)
-                                .hint_text("Ctrl+Shift+A"),
-                        );
-                        ui.end_row();
-                        ui.label("Next Server Tab");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.next_server_key)
-                                .desired_width(170.0)
-                                .hint_text("Optional, e.g. Ctrl+Alt+N"),
-                        );
-                        ui.end_row();
-                    });
-                if ui.button("Reset Hotkeys to Defaults").clicked() {
-                    let def = crate::desktop::Hotkeys::default();
-                    self.ptt = def.ptt;
-                    self.mute_key = def.mute;
-                    self.deafen_key = def.deafen;
-                    self.away_key = def.away;
-                    self.next_server_key = def.next_server;
-                }
-                if cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                    ui.weak("Wayland: shortcuts are requested via GlobalShortcuts portal on first launch. Edit existing bindings in your desktop settings.");
-                } else {
-                    ui.colored_label(
-                        super::DIM,
-                        "Leave a field empty to disable. New global hotkeys take effect after restarting Caber.",
-                    );
-                }
-                super::section(ui, "Microphone Test");
-                if let Some((db, errors, dropped)) = metrics {
-                    ui.add(
-                        egui::ProgressBar::new(((db + 80.0) / 80.0).clamp(0.0, 1.0))
-                            .text(format!("{db:.1} dBFS")),
-                    );
-                    ui.weak(format!("Errors: {errors}   Dropped: {dropped}"));
-                    ctx.request_repaint_after(std::time::Duration::from_millis(80));
-                } else {
-                    ui.weak("No signal level data");
-                }
-                ui.checkbox(
-                    &mut self.monitor,
-                    "Hear yourself instead of transmitting to server",
-                );
-                ui.colored_label(
-                    super::DIM,
-                    "Put on headphones and click Apply to test. Monitor mode is not saved.",
-                );
+
+                ui.add_space(4.0);
                 ui.separator();
                 let mut seen: Vec<(HotKey, &str)> = Vec::new();
                 let mut error: Option<String> = None;
@@ -332,16 +673,43 @@ impl Settings {
                     error = self.options().err().map(|e| e.to_string());
                 }
                 if let Some(error) = error {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                } else if super::primary(ui, "Apply") {
-                    self.ptt = self.ptt.trim().to_owned();
-                    self.mute_key = self.mute_key.trim().to_owned();
-                    self.deafen_key = self.deafen_key.trim().to_owned();
-                    self.away_key = self.away_key.trim().to_owned();
-                    self.next_server_key = self.next_server_key.trim().to_owned();
-                    apply = true;
+                    ui.colored_label(super::RED, error);
+                } else {
+                    ui.horizontal(|ui| {
+                        if super::primary(ui, &format!("{}  Apply & Save", icon::CHECK)) {
+                            self.ptt = self.ptt.trim().to_owned();
+                            self.mute_key = self.mute_key.trim().to_owned();
+                            self.deafen_key = self.deafen_key.trim().to_owned();
+                            self.away_key = self.away_key.trim().to_owned();
+                            self.next_server_key = self.next_server_key.trim().to_owned();
+                            self.capturing = None;
+                            apply = true;
+                        }
+                    });
                 }
             });
         apply
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captured_hotkeys_parse_cleanly() {
+        assert_eq!(
+            format_captured_hotkey(egui::Modifiers::NONE, egui::Key::F8).as_deref(),
+            Some("F8")
+        );
+        assert_eq!(
+            format_captured_hotkey(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::M)
+                .as_deref(),
+            Some("Ctrl+Shift+M")
+        );
+        assert_eq!(
+            format_captured_hotkey(egui::Modifiers::ALT, egui::Key::Space).as_deref(),
+            Some("Alt+Space")
+        );
     }
 }
