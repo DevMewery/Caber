@@ -198,6 +198,130 @@ fn format_captured_hotkey(modifiers: egui::Modifiers, key: egui::Key) -> Option<
     Some(spec)
 }
 
+pub(super) fn parse_egui_hotkey(spec: &str) -> Option<(egui::Modifiers, egui::Key)> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut mods = egui::Modifiers::NONE;
+    let mut key = None;
+    for part in trimmed.split('+') {
+        let token = part.trim();
+        if token.eq_ignore_ascii_case("ctrl") || token.eq_ignore_ascii_case("control") {
+            mods.ctrl = true;
+        } else if token.eq_ignore_ascii_case("alt") || token.eq_ignore_ascii_case("option") {
+            mods.alt = true;
+        } else if token.eq_ignore_ascii_case("shift") {
+            mods.shift = true;
+        } else if token.eq_ignore_ascii_case("super")
+            || token.eq_ignore_ascii_case("meta")
+            || token.eq_ignore_ascii_case("cmd")
+        {
+            mods.mac_cmd = true;
+        } else {
+            key = hotkey_name_to_egui_key(token);
+        }
+    }
+    Some((mods, key?))
+}
+
+fn hotkey_name_to_egui_key(name: &str) -> Option<egui::Key> {
+    use egui::Key as K;
+    let upper = name.to_ascii_uppercase();
+    let norm = upper
+        .strip_prefix("KEY")
+        .or_else(|| upper.strip_prefix("DIGIT"))
+        .unwrap_or(&upper);
+    Some(match norm {
+        "A" => K::A,
+        "B" => K::B,
+        "C" => K::C,
+        "D" => K::D,
+        "E" => K::E,
+        "F" => K::F,
+        "G" => K::G,
+        "H" => K::H,
+        "I" => K::I,
+        "J" => K::J,
+        "K" => K::K,
+        "L" => K::L,
+        "M" => K::M,
+        "N" => K::N,
+        "O" => K::O,
+        "P" => K::P,
+        "Q" => K::Q,
+        "R" => K::R,
+        "S" => K::S,
+        "T" => K::T,
+        "U" => K::U,
+        "V" => K::V,
+        "W" => K::W,
+        "X" => K::X,
+        "Y" => K::Y,
+        "Z" => K::Z,
+        "0" => K::Num0,
+        "1" => K::Num1,
+        "2" => K::Num2,
+        "3" => K::Num3,
+        "4" => K::Num4,
+        "5" => K::Num5,
+        "6" => K::Num6,
+        "7" => K::Num7,
+        "8" => K::Num8,
+        "9" => K::Num9,
+        "F1" => K::F1,
+        "F2" => K::F2,
+        "F3" => K::F3,
+        "F4" => K::F4,
+        "F5" => K::F5,
+        "F6" => K::F6,
+        "F7" => K::F7,
+        "F8" => K::F8,
+        "F9" => K::F9,
+        "F10" => K::F10,
+        "F11" => K::F11,
+        "F12" => K::F12,
+        "F13" => K::F13,
+        "F14" => K::F14,
+        "F15" => K::F15,
+        "F16" => K::F16,
+        "F17" => K::F17,
+        "F18" => K::F18,
+        "F19" => K::F19,
+        "F20" => K::F20,
+        "F21" => K::F21,
+        "F22" => K::F22,
+        "F23" => K::F23,
+        "F24" => K::F24,
+        "SPACE" => K::Space,
+        "TAB" => K::Tab,
+        "ENTER" => K::Enter,
+        "BACKSPACE" => K::Backspace,
+        "DELETE" => K::Delete,
+        "INSERT" => K::Insert,
+        "HOME" => K::Home,
+        "END" => K::End,
+        "PAGEUP" => K::PageUp,
+        "PAGEDOWN" => K::PageDown,
+        "ARROWUP" | "UP" => K::ArrowUp,
+        "ARROWDOWN" | "DOWN" => K::ArrowDown,
+        "ARROWLEFT" | "LEFT" => K::ArrowLeft,
+        "ARROWRIGHT" | "RIGHT" => K::ArrowRight,
+        "MINUS" => K::Minus,
+        "EQUAL" | "EQUALS" => K::Equals,
+        "BRACKETLEFT" => K::OpenBracket,
+        "BRACKETRIGHT" => K::CloseBracket,
+        "SEMICOLON" => K::Semicolon,
+        "QUOTE" => K::Quote,
+        "COMMA" => K::Comma,
+        "PERIOD" => K::Period,
+        "SLASH" => K::Slash,
+        "BACKSLASH" => K::Backslash,
+        "BACKQUOTE" | "GRAVE" => K::Backtick,
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Settings {
@@ -624,12 +748,12 @@ impl Settings {
                             {
                                 ui.colored_label(
                                     super::DIM,
-                                    "Wayland: global shortcuts are requested via the desktop portal on launch.",
+                                    "Wayland: shortcuts work in-app immediately; global shortcuts use the desktop portal.",
                                 );
                             } else {
                                 ui.colored_label(
                                     super::DIM,
-                                    "Global hotkeys are saved on Apply and take effect on next restart.",
+                                    "Hotkeys are applied immediately when you click Apply & Save.",
                                 );
                             }
                         });

@@ -1,7 +1,17 @@
 use anyhow::Result;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use serde::{Deserialize, Serialize};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU8, Ordering},
+};
 use tokio::sync::mpsc::UnboundedSender;
+
+pub const SLOT_PTT: u8 = 1 << 0;
+pub const SLOT_MUTE: u8 = 1 << 1;
+pub const SLOT_DEAFEN: u8 = 1 << 2;
+pub const SLOT_AWAY: u8 = 1 << 3;
+pub const SLOT_NEXT: u8 = 1 << 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -36,7 +46,71 @@ pub enum Action {
     Next,
     Quit,
 }
+
 type Tx = UnboundedSender<Action>;
+type Bindings = Arc<Mutex<Vec<(HotKey, Action)>>>;
+
+#[derive(Clone)]
+pub struct Handle {
+    registered: Arc<AtomicU8>,
+    reload: Option<Reload>,
+}
+
+impl Handle {
+    pub fn disabled() -> Self {
+        Self {
+            registered: Arc::new(AtomicU8::new(0)),
+            reload: None,
+        }
+    }
+
+    pub fn registered_mask(&self) -> u8 {
+        self.registered.load(Ordering::Relaxed)
+    }
+
+    pub fn update(&self, hotkeys: Hotkeys) {
+        if let Some(reload) = &self.reload {
+            reload.send(hotkeys);
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Reload {
+    #[cfg(target_os = "linux")]
+    X11(std::sync::mpsc::Sender<Hotkeys>),
+    #[cfg(windows)]
+    Windows {
+        tid: Arc<std::sync::atomic::AtomicU32>,
+        pending: Arc<Mutex<Option<Hotkeys>>>,
+    },
+}
+
+impl Reload {
+    fn send(&self, hotkeys: Hotkeys) {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::X11(tx) => {
+                let _ = tx.send(hotkeys);
+            }
+            #[cfg(windows)]
+            Self::Windows { tid, pending } => {
+                if let Ok(mut slot) = pending.lock() {
+                    *slot = Some(hotkeys);
+                }
+                let id = tid.load(Ordering::Acquire);
+                if id != 0 {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
+                    // SAFETY: PostThreadMessageW with a valid thread ID and WM_APP+1 is safe.
+                    unsafe {
+                        PostThreadMessageW(id, WM_APP + 1, 0, 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
 const MENU: [(&str, Action); 6] = [
     ("Show Caber", Action::Restore),
     ("Toggle microphone", Action::Mute),
@@ -45,37 +119,75 @@ const MENU: [(&str, Action); 6] = [
     ("Next server", Action::Next),
     ("Quit", Action::Quit),
 ];
-fn keys(tx: Tx, hotkeys: &Hotkeys) -> Result<GlobalHotKeyManager> {
-    let manager = GlobalHotKeyManager::new()?;
+
+fn register_bindings(
+    manager: &GlobalHotKeyManager,
+    active: &mut Vec<HotKey>,
+    shared: &Bindings,
+    mask: &Arc<AtomicU8>,
+    hotkeys: &Hotkeys,
+) {
+    if !active.is_empty() {
+        let _ = manager.unregister_all(active);
+        active.clear();
+    }
     let mut bindings: Vec<(HotKey, Action)> = Vec::new();
+    let mut bits: u8 = 0;
     let specs = [
-        (&hotkeys.ptt, Action::Ptt(true)),
-        (&hotkeys.mute, Action::Mute),
-        (&hotkeys.deafen, Action::Deafen),
-        (&hotkeys.away, Action::Away),
-        (&hotkeys.next_server, Action::Next),
+        (&hotkeys.ptt, Action::Ptt(true), SLOT_PTT),
+        (&hotkeys.mute, Action::Mute, SLOT_MUTE),
+        (&hotkeys.deafen, Action::Deafen, SLOT_DEAFEN),
+        (&hotkeys.away, Action::Away, SLOT_AWAY),
+        (&hotkeys.next_server, Action::Next, SLOT_NEXT),
     ];
-    for (spec, act) in specs {
+    for (spec, act, bit) in specs {
         let trimmed = spec.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(hk) = trimmed.parse::<HotKey>() {
-            if !bindings
-                .iter()
-                .any(|(existing, _)| existing.id() == hk.id())
-            {
+        let Ok(hk) = trimmed.parse::<HotKey>() else {
+            eprintln!("Invalid hotkey ignored: {trimmed}");
+            continue;
+        };
+        if bindings
+            .iter()
+            .any(|(existing, _)| existing.id() == hk.id())
+        {
+            continue;
+        }
+        match manager.register(hk) {
+            Ok(()) => {
+                active.push(hk);
                 bindings.push((hk, act));
+                bits |= bit;
+            }
+            Err(e) => {
+                eprintln!("Hotkey {trimmed} unavailable: {e}");
             }
         }
     }
-    let list: Vec<HotKey> = bindings.iter().map(|(hk, _)| *hk).collect();
-    if !list.is_empty() {
-        manager.register_all(&list)?;
+    if let Ok(mut guard) = shared.lock() {
+        *guard = bindings;
     }
+    mask.store(bits, Ordering::Relaxed);
+}
+
+fn init_manager(
+    tx: Tx,
+    hotkeys: &Hotkeys,
+    mask: Arc<AtomicU8>,
+) -> Result<(GlobalHotKeyManager, Vec<HotKey>, Bindings)> {
+    let manager = GlobalHotKeyManager::new()?;
+    let shared: Bindings = Arc::new(Mutex::new(Vec::new()));
+    let mut active = Vec::new();
+    register_bindings(&manager, &mut active, &shared, &mask, hotkeys);
+    let handler_bindings = Arc::clone(&shared);
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         let down = event.state == HotKeyState::Pressed;
-        for &(hk, act) in &bindings {
+        let Ok(bindings) = handler_bindings.lock() else {
+            return;
+        };
+        for &(hk, act) in bindings.iter() {
             if event.id == hk.id() {
                 match act {
                     Action::Ptt(_) => {
@@ -90,7 +202,7 @@ fn keys(tx: Tx, hotkeys: &Hotkeys) -> Result<GlobalHotKeyManager> {
             }
         }
     }));
-    Ok(manager)
+    Ok((manager, active, shared))
 }
 
 #[cfg(target_os = "linux")]
@@ -124,8 +236,9 @@ impl ksni::Tray for Tray {
             .collect()
     }
 }
+
 #[cfg(target_os = "linux")]
-async fn portal(tx: &Tx, hotkeys: &Hotkeys) -> Result<()> {
+async fn portal(tx: &Tx, hotkeys: &Hotkeys, mask: &Arc<AtomicU8>) -> Result<()> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
     let api = GlobalShortcuts::new().await?;
@@ -153,6 +266,10 @@ async fn portal(tx: &Tx, hotkeys: &Hotkeys) -> Result<()> {
             .await?
             .response()?;
     }
+    mask.store(
+        SLOT_PTT | SLOT_MUTE | SLOT_DEAFEN | SLOT_AWAY | SLOT_NEXT,
+        Ordering::Relaxed,
+    );
     loop {
         tokio::select! {
             biased;
@@ -175,11 +292,12 @@ async fn portal(tx: &Tx, hotkeys: &Hotkeys) -> Result<()> {
             }
         }
     }
+    mask.store(0, Ordering::Relaxed);
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-pub fn start(tx: Tx, hotkeys: Hotkeys) {
+pub fn start(tx: Tx, hotkeys: Hotkeys) -> Handle {
     use ksni::TrayMethods;
     let tray = Tray(tx.clone());
     let ready = tx.clone();
@@ -193,20 +311,42 @@ pub fn start(tx: Tx, hotkeys: Hotkeys) {
             Err(e) => eprintln!("Tray unavailable: {e}"),
         }
     });
+    let registered = Arc::new(AtomicU8::new(0));
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        let mask = Arc::clone(&registered);
         tokio::spawn(async move {
-            if let Err(e) = portal(&tx, &hotkeys).await {
+            if let Err(e) = portal(&tx, &hotkeys, &mask).await {
                 eprintln!("GlobalShortcuts: {e:#}");
             }
+            mask.store(0, Ordering::Relaxed);
             let _ = tx.send(Action::Ptt(false));
         });
+        Handle {
+            registered,
+            reload: None,
+        }
     } else if std::env::var_os("DISPLAY").is_some() {
-        std::thread::spawn(move || match keys(tx, &hotkeys) {
-            Ok(_manager) => loop {
-                std::thread::park();
+        let (reload_tx, reload_rx) = std::sync::mpsc::channel::<Hotkeys>();
+        let mask = Arc::clone(&registered);
+        std::thread::spawn(
+            move || match init_manager(tx, &hotkeys, Arc::clone(&mask)) {
+                Ok((manager, mut active, shared)) => {
+                    while let Ok(next) = reload_rx.recv() {
+                        register_bindings(&manager, &mut active, &shared, &mask, &next);
+                    }
+                }
+                Err(e) => eprintln!("X11 hotkeys: {e:#}"),
             },
-            Err(e) => eprintln!("X11 hotkeys: {e:#}"),
-        });
+        );
+        Handle {
+            registered,
+            reload: Some(Reload::X11(reload_tx)),
+        }
+    } else {
+        Handle {
+            registered,
+            reload: None,
+        }
     }
 }
 
@@ -247,31 +387,52 @@ fn tray(tx: Tx) -> Result<tray_icon::TrayIcon> {
 }
 
 #[cfg(windows)]
-pub fn start(tx: Tx, hotkeys: Hotkeys) {
+pub fn start(tx: Tx, hotkeys: Hotkeys) -> Handle {
+    let registered = Arc::new(AtomicU8::new(0));
+    let tid = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let pending: Arc<Mutex<Option<Hotkeys>>> = Arc::new(Mutex::new(None));
+    let t_mask = Arc::clone(&registered);
+    let t_tid = Arc::clone(&tid);
+    let t_pending = Arc::clone(&pending);
     std::thread::spawn(move || {
+        use windows_sys::Win32::System::Threading::GetCurrentThreadId;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, GetMessageW, MSG, TranslateMessage,
+            DispatchMessageW, GetMessageW, MSG, TranslateMessage, WM_APP,
         };
+        // SAFETY: GetCurrentThreadId has no preconditions.
+        t_tid.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
         let tray = tray(tx.clone());
         if tray.is_ok() {
             let _ = tx.send(Action::TrayReady);
         }
-        let keys = keys(tx.clone(), &hotkeys);
+        let mut keys = init_manager(tx.clone(), &hotkeys, Arc::clone(&t_mask)).ok();
         if let Err(e) = &tray {
             eprintln!("Tray: {e:#}");
-        }
-        if let Err(e) = &keys {
-            eprintln!("Hotkeys: {e:#}");
         }
         // SAFETY: this thread owns both hidden windows. MSG lives throughout
         // the dispatch and is read only after a successful GetMessageW.
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                if msg.message == WM_APP + 1 {
+                    if let (Some((manager, active, shared)), Ok(mut slot)) =
+                        (&mut keys, t_pending.lock())
+                    {
+                        if let Some(next) = slot.take() {
+                            register_bindings(manager, active, shared, &t_mask, &next);
+                        }
+                    }
+                    continue;
+                }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
+        t_mask.store(0, Ordering::Relaxed);
         let _ = tx.send(Action::Ptt(false));
     });
+    Handle {
+        registered,
+        reload: Some(Reload::Windows { tid, pending }),
+    }
 }

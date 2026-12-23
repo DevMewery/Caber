@@ -672,31 +672,21 @@ impl TeamSpeakBackend {
                     .map_err(|e| anyhow!("TeamSpeak rename failed: {e}"))?;
             }
             C::Message(chat, text) => {
-                let (target, target_client_id) = match chat {
-                    Chat::Server => (TextMessageTargetMode::Server, Some(ClientId(0))),
+                let target = match chat {
+                    Chat::Server => MessageTarget::Server,
                     Chat::Channel(room) => {
                         ensure!(
                             state.me().is_some_and(|m| m.channel == room),
                             "Different channel"
                         );
-                        (
-                            TextMessageTargetMode::Channel,
-                            Some(ClientId(u16::try_from(room).unwrap_or(0))),
-                        )
+                        MessageTarget::Channel
                     }
-                    Chat::Private(peer) => (
-                        TextMessageTargetMode::Client,
-                        Some(ClientId(peer.try_into()?)),
-                    ),
+                    Chat::Private(peer) => MessageTarget::Client(ClientId(peer.try_into()?)),
                 };
-                c2s::OutSendTextMessagePart {
-                    target,
-                    target_client_id,
-                    message: Cow::Borrowed(&text),
-                }
-                .to_packet()
-                .send_with_result(&mut self.con)
-                .map_err(|e| anyhow!("TeamSpeak send message failed: {e}"))?;
+                ts_state
+                    .send_message(target, &text)
+                    .send_with_result(&mut self.con)
+                    .map_err(|e| anyhow!("TeamSpeak send message failed: {e}"))?;
             }
             C::Poke(target, text) => {
                 let cl = ts_state

@@ -47,6 +47,7 @@ pub(super) struct Bridge {
     pub tx: mpsc::UnboundedSender<Cmd>,
     pub rx: mpsc::UnboundedReceiver<Notice>,
     pub live: watch::Receiver<Live>,
+    pub hotkeys: desktop::Handle,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 impl Drop for Bridge {
@@ -68,9 +69,10 @@ impl Bridge {
         let (events, rx) = mpsc::unbounded_channel();
         let (publish, live) = watch::channel(Live::default());
         let (keys, actions) = mpsc::unbounded_channel();
-        if let Some(hotkeys) = desktop {
-            desktop::start(keys, hotkeys);
-        }
+        let hotkeys = match desktop {
+            Some(hk) => desktop::start(keys, hk),
+            None => desktop::Handle::disabled(),
+        };
         let rt = tokio::runtime::Handle::current();
         let thread = std::thread::spawn(move || {
             rt.block_on(network(ctx, id, volume, commands, actions, events, publish))
@@ -79,6 +81,7 @@ impl Bridge {
             tx,
             rx,
             live,
+            hotkeys,
             thread: Some(thread),
         }
     }

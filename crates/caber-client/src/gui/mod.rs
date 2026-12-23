@@ -247,6 +247,7 @@ struct App {
     tray: bool,
     hidden: bool,
     held: bool,
+    key_ptt_held: bool,
     ptt_label: String,
 }
 impl App {
@@ -312,6 +313,7 @@ impl App {
             tray: false,
             hidden: false,
             held: false,
+            key_ptt_held: false,
             ptt_label,
         };
         if !args.no_audio {
@@ -1176,16 +1178,81 @@ impl eframe::App for App {
     }
 }
 impl App {
+    fn handle_in_app_hotkeys(&mut self, ctx: &egui::Context) {
+        let typing = ctx.wants_keyboard_input();
+        let mask = self.bridge.hotkeys.registered_mask();
+        let mods_match = |cur: egui::Modifiers, want: egui::Modifiers| {
+            cur.ctrl == want.ctrl
+                && cur.alt == want.alt
+                && cur.shift == want.shift
+                && cur.mac_cmd == want.mac_cmd
+        };
+        if (mask & desktop::SLOT_PTT) == 0 {
+            let down = if typing {
+                false
+            } else if let Some((want_mods, key)) = settings::parse_egui_hotkey(&self.settings.ptt) {
+                ctx.input(|i| i.focused && i.key_down(key) && mods_match(i.modifiers, want_mods))
+            } else {
+                false
+            };
+            if down != self.key_ptt_held {
+                self.key_ptt_held = down;
+                self.send(Cmd::Action(Action::Ptt(down)));
+            }
+        } else if self.key_ptt_held {
+            self.key_ptt_held = false;
+            self.send(Cmd::Action(Action::Ptt(false)));
+        }
+        if typing {
+            return;
+        }
+        let toggles = [
+            (
+                desktop::SLOT_MUTE,
+                self.settings.mute_key.clone(),
+                Cmd::Action(Action::Mute),
+            ),
+            (
+                desktop::SLOT_DEAFEN,
+                self.settings.deafen_key.clone(),
+                Cmd::Action(Action::Deafen),
+            ),
+            (
+                desktop::SLOT_AWAY,
+                self.settings.away_key.clone(),
+                Cmd::Away,
+            ),
+            (
+                desktop::SLOT_NEXT,
+                self.settings.next_server_key.clone(),
+                Cmd::Action(Action::Next),
+            ),
+        ];
+        for (bit, spec, cmd) in toggles {
+            if (mask & bit) != 0 {
+                continue;
+            }
+            if let Some((want_mods, key)) = settings::parse_egui_hotkey(&spec) {
+                let fired = ctx.input_mut(|i| {
+                    mods_match(i.modifiers, want_mods) && i.consume_key(want_mods, key)
+                });
+                if fired {
+                    self.send(cmd);
+                }
+            }
+        }
+    }
     fn show(&mut self, ctx: &egui::Context) {
         self.notices(ctx);
         if self.hidden {
             return;
         }
         let live = self.bridge.live.borrow().clone();
-        if !self.settings.is_capturing()
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K))
-        {
-            self.login = Some(Login::default());
+        if !self.settings.is_capturing() {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
+                self.login = Some(Login::default());
+            }
+            self.handle_in_app_hotkeys(ctx);
         }
         self.toolbar(ctx, &live);
         let id = self.selected;
@@ -1258,12 +1325,12 @@ impl App {
         self.identities(ctx);
         self.mods_window(ctx);
         if self.settings.show(ctx, &mut self.configure, live.metrics) {
-            self.ptt_label =
-                if std::env::var_os("WAYLAND_DISPLAY").is_some() || self.settings.ptt.is_empty() {
-                    "Hold PTT".into()
-                } else {
-                    format!("Hold PTT · {}", self.settings.ptt)
-                };
+            self.ptt_label = if self.settings.ptt.is_empty() {
+                "Hold PTT".into()
+            } else {
+                format!("Hold PTT · {}", self.settings.ptt)
+            };
+            self.bridge.hotkeys.update(self.settings.hotkeys());
             self.send(Cmd::Configure(Some(self.settings.clone())));
             let result = (|| -> Result<()> {
                 let temp = tempfile::NamedTempFile::new_in(&self.dir)?;
